@@ -424,7 +424,9 @@ def _normalize_offer_record(raw: Dict[str, Any], city: str) -> Dict[str, Any]:
     return rec
 
 
-def _load_offers_safely(city_raw_dir: Path, city: str) -> Dict[str, Dict[str, Any]]:
+def _load_offers_safely(
+    city_raw_dir: Path, city: str, *, only_source: str | None = None
+) -> Dict[str, Dict[str, Any]]:
     """
     Безопасно загружает карточки из details.jsonl (или details.csv как fallback),
     пропуская возможные незавершённые строки в конце файла при конкурентной дозаписи.
@@ -434,6 +436,17 @@ def _load_offers_safely(city_raw_dir: Path, city: str) -> Dict[str, Dict[str, An
     offers: Dict[str, Dict[str, Any]] = {}
     jsonl_path = city_raw_dir / "details.jsonl"
     csv_path = city_raw_dir / "details.csv"
+
+    def add_offer(row: dict) -> None:
+        oid = str(row.get("offer_id") or "").strip()
+        if not oid:
+            return
+        url = _clean_opt_str(row.get("url")) or ""
+        source = (_clean_opt_str(row.get("source")) or detect_source(url) or "yandex").lower()
+        if only_source is not None and source != only_source:
+            return
+        norm = _normalize_offer_record(row, city=city)
+        offers[f"{source}:{oid}"] = norm
 
     if jsonl_path.exists() and jsonl_path.stat().st_size > 0:
         with open(jsonl_path, "r", encoding="utf-8", errors="replace") as f:
@@ -453,21 +466,13 @@ def _load_offers_safely(city_raw_dir: Path, city: str) -> Dict[str, Dict[str, An
                     continue
                 if not isinstance(row, dict):
                     continue
-                oid = str(row.get("offer_id") or "").strip()
-                if not oid:
-                    continue
-                norm = _normalize_offer_record(row, city=city)
-                offers[f"{norm['source']}:{oid}"] = norm
+                add_offer(row)
     elif csv_path.exists() and csv_path.stat().st_size > 0:
         try:
             with open(csv_path, "r", encoding="utf-8", errors="replace", newline="") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
-                    oid = str(row.get("offer_id") or "").strip()
-                    if not oid:
-                        continue
-                    norm = _normalize_offer_record(row, city=city)
-                    offers[f"{norm['source']}:{oid}"] = norm
+                    add_offer(row)
         except Exception as exc:
             logger.warning("Не удалось прочитать %s: %s", csv_path, exc)
 

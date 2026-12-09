@@ -143,7 +143,7 @@ def run_actuality_cycle(
                 report["sources"].append({"city": city, "status": "skipped_locked"})
                 continue
 
-            offers = _load_offers_safely(city_dir, city=city)
+            offers = _load_offers_safely(city_dir, city=city, only_source=selected_source)
             # Canonical cards win; archived batch files contribute unseen keys.
             candidates: dict[str, dict[str, Any]] = {}
             for rec in offers.values():
@@ -151,9 +151,12 @@ def run_actuality_cycle(
                 oid = str(rec.get("offer_id") or "").strip()
                 if oid:
                     candidates[f"{city}:{source}:{oid}"] = rec
+            offers.clear()
             extra_timestamps = {}
             for raw in _read_extra_city_records(root, city):
                 source = str(raw.get("source") or "yandex").strip().lower()
+                if selected_source is not None and source != selected_source:
+                    continue
                 oid = str(raw.get("offer_id") or "").strip()
                 key = f"{city}:{source}:{oid}"
                 if oid and key not in candidates:
@@ -186,7 +189,9 @@ def run_actuality_cycle(
 
             state_entries: list[dict[str, Any]] = []
             price_entries: list[dict[str, Any]] = []
-            for source, records in sorted(by_source.items()):
+            candidates.clear()
+            for source in sorted(by_source):
+                records = by_source.pop(source)
                 if should_stop is not None and should_stop():
                     break
                 records.sort(key=lambda pair: pair[0])
@@ -397,6 +402,7 @@ def run_actuality_cycle(
                 if retry_unknown:
                     source_report["retry_pending"] = len(pending)
                 report["sources"].append(source_report)
+            by_source.clear()
 
             if not dry_run and state_entries:
                 state_file = city_dir / "actuality_state.jsonl"

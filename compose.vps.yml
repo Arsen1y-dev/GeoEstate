@@ -46,9 +46,9 @@ services:
       - --collect-per-city
       - "3"
       - --check-per-city
-      - "12"
-      - "8"
+      - "6"
       - "4"
+      - "2"
       - --pause-seconds
       - "120"
     ports: ["127.0.0.1:16081:6080"]
@@ -61,6 +61,8 @@ services:
       - ./data:/opt/geoestate/data
     group_add: ["2000"]
     shm_size: "1gb"
+    mem_limit: 2800m
+    memswap_limit: 3100m
     restart: unless-stopped
     stop_signal: SIGINT
     stop_grace_period: 6m
