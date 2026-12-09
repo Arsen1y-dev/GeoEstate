@@ -52,6 +52,15 @@ def _recent_blocks(now: datetime) -> set[str]:
     path = MONITORING / "runs.jsonl"
     if not path.exists():
         return set()
+    confirmed_at = None
+    try:
+        confirmed_at = datetime.fromisoformat(
+            (MONITORING / "yandex-access-confirmed-at").read_text(encoding="utf-8").strip()
+        )
+        if confirmed_at.tzinfo is None or confirmed_at > now:
+            confirmed_at = None
+    except (FileNotFoundError, ValueError):
+        pass
     blocked = set()
     with path.open(encoding="utf-8") as file:
         for line in file:
@@ -59,8 +68,12 @@ def _recent_blocks(now: datetime) -> set[str]:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if now - datetime.fromisoformat(event["finished_at"]) < BLOCK_COOLDOWN:
-                blocked.update(event.get("blocked_sources", []))
+            finished_at = datetime.fromisoformat(event["finished_at"])
+            if now - finished_at < BLOCK_COOLDOWN:
+                sources = set(event.get("blocked_sources", []))
+                if confirmed_at and finished_at < confirmed_at:
+                    sources.discard("yandex")
+                blocked.update(sources)
     return blocked
 
 
@@ -149,11 +162,15 @@ def _run_actuality(
     from parser.actuality_cycle import BLOCK_STATUSES, run_actuality_cycle
     from parser.actuality_checker import _check_via_http
     from parser.browser_actuality import check_offer_page
-    from parser.collection_cycle import create_standard_driver
+    from parser.collection_cycle import (
+        create_standard_driver,
+        interactive_browser,
+        wait_for_yandex_captcha,
+    )
     from requests import Session
 
     driver = None
-    use_http = only_source == "yandex"
+    use_http = only_source == "yandex" and not interactive_browser()
     page_timeout = 30
     next_yandex_check = 0.0
     blocked_during_batch = Event()
@@ -174,7 +191,14 @@ def _run_actuality(
         if timeout != page_timeout:
             driver.set_page_load_timeout(timeout)
             page_timeout = timeout
-        return check_offer_page(driver, record, delay=0 if use_http else 3.0)
+        return check_offer_page(
+            driver, record, delay=0 if use_http else 3.0,
+            after_load=(
+                (lambda session: wait_for_yandex_captcha(session, should_stop))
+                if record.get("source") == "yandex" and interactive_browser()
+                else None
+            ),
+        )
 
     def fetch_http(record, session):
         probe = _check_via_http(

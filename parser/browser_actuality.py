@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from time import sleep
 from urllib.parse import urlsplit
 
@@ -30,7 +31,9 @@ def _is_source_url(url: str, source: str) -> bool:
     )
 
 
-def check_offer_page(driver, record: dict, delay: float = 3.0) -> dict:
+def check_offer_page(
+    driver, record: dict, delay: float = 3.0, after_load: Callable | None = None
+) -> dict:
     source = record.get("source", "")
     url = record.get("url") or ""
     unknown = {"status": "unknown", "price": None, "check_method": "browser"}
@@ -39,6 +42,8 @@ def check_offer_page(driver, record: dict, delay: float = 3.0) -> dict:
     sleep(delay)
     try:
         driver.get(url)
+        if after_load:
+            after_load(driver)
         document = driver.execute_script(
             """return {
               status: performance.getEntriesByType('navigation')[0]?.responseStatus,

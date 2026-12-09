@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import json
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from itertools import chain
 from pathlib import Path
 from re import fullmatch
-from time import time
+from time import monotonic, sleep, time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -20,6 +22,22 @@ from parser.details_collector import (
 )
 
 DISCOVERY_FILE = "yandex_monitoring_links.txt"
+logger = logging.getLogger(__name__)
+
+
+def interactive_browser() -> bool:
+    return bool(os.environ.get("GEOESTATE_BROWSER_PROFILE"))
+
+
+def wait_for_yandex_captcha(driver, should_stop: Callable[[], bool] | None = None) -> None:
+    if not interactive_browser() or not _is_captcha_or_block(driver, "yandex"):
+        return
+    logger.warning("Яндекс запросил ручную проверку. Откройте окно Chromium на VPS.")
+    until = monotonic() + 300
+    while monotonic() < until and not (should_stop and should_stop()):
+        if not _is_captcha_or_block(driver, "yandex"):
+            return
+        sleep(2)
 
 
 def _saved_keys(raw_dir: Path, city: str) -> set[str]:
@@ -93,7 +111,11 @@ def create_standard_driver():
         options.binary_location = binary
     if Path("/.dockerenv").is_file():
         options.add_argument("--no-sandbox")
-    options.add_argument("--headless=new")
+    if profile := os.environ.get("GEOESTATE_BROWSER_PROFILE"):
+        options.add_argument(f"--user-data-dir={profile}")
+        options.add_argument("--window-size=1280,800")
+    else:
+        options.add_argument("--headless=new")
     options.page_load_strategy = "eager"
     executable = resolve_chromedriver_path() or ChromeDriverManager().install()
     driver = webdriver.Chrome(service=Service(executable), options=options)
@@ -101,12 +123,15 @@ def create_standard_driver():
     return driver
 
 
-def _refresh_queue(city: CityConfig, queue: Path) -> bool:
+def _refresh_queue(
+    city: CityConfig, queue: Path, should_stop: Callable[[], bool] | None = None
+) -> bool:
     """Fetch one public listing page when the saved detailed-card queue is empty."""
     origin = "https://realty.yandex.ru"
     url = city.base_urls[0].rstrip("/").rsplit("/", 1)[0] + "/"
     with create_standard_driver() as driver:
         driver.get(url)
+        wait_for_yandex_captcha(driver, should_stop)
         status = driver.execute_script(
             "return performance.getEntriesByType('navigation')[0]?.responseStatus;"
         )
@@ -169,7 +194,7 @@ def collect_yandex_cycle(
             and not should_stop()
             and (not discovery.exists() or time() - discovery.stat().st_mtime >= 3600)
         ):
-            if _refresh_queue(config, discovery):
+            if _refresh_queue(config, discovery, should_stop):
                 results.append({**result, "status": "blocked", "captcha_stopped": True})
                 blocked = True
                 continue
@@ -182,11 +207,12 @@ def collect_yandex_cycle(
             break
         collector = _ScheduledCollector(
             replace(config, output_dir=batch_dir / city),
-            settings=ParserSettings(headless=True),
+            settings=ParserSettings(headless=not interactive_browser()),
             source_filter="yandex",
         )
         collector.notifier = SimpleNamespace(
             notify_captcha=lambda **_: None,
+            notify_captcha_resolved=lambda *_: None,
             notify_finished=lambda *_: None,
         )
         counts = collector.collect(

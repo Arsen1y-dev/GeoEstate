@@ -15,9 +15,11 @@
 
 ```bash
 docker compose -f docker-compose.yml -f compose.vps.yml up -d --build clickhouse ml_service airflow
-docker compose -f docker-compose.yml -f compose.vps.yml up -d monitoring
+docker compose -f docker-compose.yml -f compose.vps.yml up -d --build monitoring
 ```
 
 Для фронтенда выполните `npm ci` и `npm run build` в `web/`. Поместите содержимое `web/dist/` в `/var/www/geoestate` и подключите [конфигурацию Nginx](deploy/nginx.geoestate.conf).
 
 Airflow и внутренний API слушают локальные порты VPS. Для доступа к Airflow используйте SSH-туннель к порту 8080. Дневной DAG при первом развёртывании поставлен на паузу. Контейнер `monitoring` выполняет сбор и перепроверку по очереди и хранит контрольную точку в `data/monitoring/`.
+
+На VPS сбор и перепроверка используют Chromium с окном и отдельным профилем. Если Яндекс запросит ручную проверку, откройте окно через SSH-туннель к порту 16081 по адресу `http://127.0.0.1:16081/vnc.html?autoconnect=true&resize=scale`. На прохождение отводится пять минут.

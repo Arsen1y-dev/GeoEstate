@@ -29,19 +29,40 @@ services:
       OMP_NUM_THREADS: "2"
       OPENBLAS_NUM_THREADS: "2"
   monitoring:
-    image: geoestate-airflow:latest
+    image: geoestate-monitoring:latest
+    build:
+      context: ./deploy
+      dockerfile: Dockerfile.monitoring
     container_name: geoestate-monitoring
     working_dir: /opt/geoestate
-    entrypoint: ["/bin/bash", "-c"]
+    init: true
+    entrypoint: ["/bin/bash", "/opt/geoestate/monitoring-browser.sh"]
     command:
-      - "umask 002; exec python -u -m parser.run_monitoring --continuous --collect-per-city 3 --check-per-city 216 90 18 --pause-seconds 5"
+      - python
+      - -u
+      - -m
+      - parser.run_monitoring
+      - --continuous
+      - --collect-per-city
+      - "3"
+      - --check-per-city
+      - "12"
+      - "8"
+      - "4"
+      - --pause-seconds
+      - "120"
+    ports: ["127.0.0.1:16081:6080"]
+    environment:
+      DISPLAY: ":99"
+      GEOESTATE_BROWSER_PROFILE: /opt/geoestate/data/monitoring/browser-profile
     volumes:
+      - ./deploy/monitoring-browser.sh:/opt/geoestate/monitoring-browser.sh:ro
       - ./parser:/opt/geoestate/parser:ro
       - ./data:/opt/geoestate/data
     group_add: ["2000"]
     shm_size: "1gb"
     restart: unless-stopped
     stop_signal: SIGINT
-    stop_grace_period: 2m
+    stop_grace_period: 6m
     logging:
       driver: local
