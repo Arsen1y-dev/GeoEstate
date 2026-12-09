@@ -23,3 +23,5 @@ docker compose -f docker-compose.yml -f compose.vps.yml up -d --build monitoring
 Airflow и внутренний API слушают локальные порты VPS. Для доступа к Airflow используйте SSH-туннель к порту 8080. Дневной DAG при первом развёртывании поставлен на паузу. Контейнер `monitoring` выполняет сбор и перепроверку по очереди и хранит контрольную точку в `data/monitoring/`.
 
 На VPS сбор и перепроверка используют Chromium с окном и отдельным профилем. Если Яндекс запросит ручную проверку, откройте окно через SSH-туннель к порту 16081 по адресу `http://127.0.0.1:16081/vnc.html?autoconnect=true&resize=scale`. На прохождение отводится пять минут.
+
+Для автоматического восстановления установите `deploy/geoestate-watchdog.sh` как `/usr/local/sbin/geoestate-watchdog` с правами 755, а файлы `geoestate-watchdog.service` и `geoestate-watchdog.timer` поместите в `/etc/systemd/system/`. Выполните `systemctl daemon-reload` и `systemctl enable --now geoestate-watchdog.timer`. При плановом обслуживании остановите таймер. События восстановления доступны через `journalctl -u geoestate-watchdog.service`.

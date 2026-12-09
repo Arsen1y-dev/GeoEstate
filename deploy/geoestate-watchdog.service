@@ -1,0 +1,8 @@
+[Unit]
+Description=Check and recover GeoEstate services
+After=docker.service nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/geoestate-watchdog
+TimeoutStartSec=7min
