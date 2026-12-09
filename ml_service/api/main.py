@@ -1,0 +1,224 @@
+"""
+FastAPI микросервис предиктивной оценки недвижимости, геопространственного анализа (XAI)
+и сквозного трекинга актуальности объявлений (Lifecycle & Price History).
+ВКР: Оценка рыночной стоимости на основе мультимодальных данных (табличные + H3 + OSM + NLP).
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from typing import Literal, Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
+
+from ml_service.api.inference import RealEstateInferenceEngine
+from ml_service.api.schemas import (
+    AnomaliesResponse,
+    ApartmentFeatureInput,
+    CheckActualityRequest,
+    CheckActualityResponse,
+    ExplanationResponse,
+    H3LayerGeoJSONResponse,
+    ModelInfoResponse,
+    PredictionResponse,
+    PriceHistoryResponse,
+    normalize_city_name,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("MLServiceAPI")
+
+inference_engine: Optional[RealEstateInferenceEngine] = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Инициализация мультигородских моделей при старте и освобождение ресурсов при завершении."""
+    global inference_engine
+    logger.info("Запуск сервиса: загрузка CatBoost (3 города), TreeSHAP и OSM KD-Trees...")
+    inference_engine = RealEstateInferenceEngine()
+    logger.info("Сервис успешно инициализирован (города: %s).", list(inference_engine.models.keys()))
+    yield
+    logger.info("Завершение работы сервиса...")
+
+
+app = FastAPI(
+    title="Real Estate Spatial ML & XAI Service",
+    description=(
+        "Мультигородской микросервис интеллектуальной оценки стоимости недвижимости (Москва, СПб, Саратов), "
+        "декомпозиции факторов ценообразования (TreeSHAP), геопространственного анализа (Uber H3 + OSM) "
+        "и живого трекинга актуальности/истории цен."
+    ),
+    version="2.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def get_engine() -> RealEstateInferenceEngine:
+    if inference_engine is None:
+        raise HTTPException(status_code=503, detail="Движок инференса еще не инициализирован")
+    return inference_engine
+
+
+def _validate_city_or_422(city: Optional[str]) -> str:
+    try:
+        return normalize_city_name(city)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.get("/", tags=["Health"])
+async def root():
+    """Корневой эндпоинт со статусом сервиса."""
+    return {
+        "status": "online",
+        "service": "Real Estate Spatial ML & XAI Service",
+        "version": "2.0.0",
+        "docs_url": "/docs",
+    }
+
+
+@app.get("/health", tags=["Health"])
+async def health_check():
+    """Проверка жизнеспособности (Health check) для Docker/k8s."""
+    engine = get_engine()
+    is_ready = bool(engine.models) and bool(engine.spatial_engines)
+    return {
+        "status": "healthy" if is_ready else "degraded",
+        "model_loaded": engine.model is not None,
+        "explainer_loaded": engine.explainer is not None,
+        "loaded_cities": sorted(engine.models.keys()),
+    }
+
+
+@app.post("/api/v1/predict", response_model=PredictionResponse, tags=["ML Inference"])
+async def predict_price(apartment: ApartmentFeatureInput):
+    """Предиктивная оценка рыночной стоимости квартиры реальной моделью города."""
+    engine = get_engine()
+    try:
+        return engine.predict(apartment)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.exception("Ошибка при инференсе модели")
+        raise HTTPException(status_code=500, detail=f"Ошибка инференса: {str(e)}")
+
+
+@app.post("/api/v1/explain", response_model=ExplanationResponse, tags=["XAI Explainability"])
+async def explain_price(apartment: ApartmentFeatureInput):
+    """Декомпозиция факторов ценообразования через алгоритм TreeSHAP."""
+    engine = get_engine()
+    try:
+        return engine.explain(apartment)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.exception("Ошибка при расчете SHAP-объяснения")
+        raise HTTPException(status_code=500, detail=f"Ошибка XAI: {str(e)}")
+
+
+@app.get("/api/v1/anomalies", response_model=AnomaliesResponse, tags=["Investment Analytics"])
+async def get_investment_anomalies(
+    limit: int = Query(50, ge=1, le=500, description="Количество возвращаемых предложений"),
+    min_undervalued_pct: float = Query(15.0, ge=5.0, le=90.0, description="Минимальный процент недооценки"),
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+    include_closed: bool = Query(True, description="Включать архивные/проданные объекты (is_closed=true)"),
+    only_closed: bool = Query(False, description="Возвращать только архивные/проданные объекты (is_closed=true)"),
+):
+    """Поиск недооцененных инвестиционных предложений (с поддержкой архивных сделок и истории цен)."""
+    engine = get_engine()
+    city_key = _validate_city_or_422(city)
+    return engine.get_anomalies(
+        limit=limit,
+        min_undervalued_pct=min_undervalued_pct,
+        city=city_key,
+        include_closed=include_closed,
+        only_closed=only_closed,
+    )
+
+
+@app.post("/api/v1/check-actuality", response_model=CheckActualityResponse, tags=["Lifecycle & Actuality"])
+async def check_offer_actuality(payload: CheckActualityRequest):
+    """Живая проверка актуальности объявления (статус, смена цены, запись в price_history)."""
+    engine = get_engine()
+    try:
+        return engine.check_actuality(
+            offer_id=payload.offer_id,
+            city=payload.city,
+            url=payload.url,
+            source=payload.source,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.exception("Ошибка живой проверки актуальности")
+        raise HTTPException(status_code=500, detail=f"Ошибка проверки актуальности: {str(e)}")
+
+
+@app.get("/api/v1/price-history/{offer_id}", response_model=PriceHistoryResponse, tags=["Lifecycle & Actuality"])
+async def get_offer_price_history(
+    offer_id: str,
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+):
+    """Возвращает хронологическую историю цен объявления."""
+    engine = get_engine()
+    city_key = _validate_city_or_422(city)
+    return engine.get_price_history(offer_id=offer_id, city=city_key)
+
+
+@app.get("/api/v1/h3-layers", response_model=H3LayerGeoJSONResponse, tags=["Spatial Layers"])
+async def get_h3_layers(
+    resolution: int = Query(8, ge=7, le=9, description="Разрешение H3 сетки (7, 8 или 9)"),
+    min_listings: int = Query(1, ge=1, le=50, description="Минимум объявлений в гексагоне"),
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+    slice: Literal["all", "active", "closed"] = Query("all", description="Срез данных: all, active, closed"),
+):
+    """GeoJSON слой гексагонального покрытия Uber H3 с ликвидностью и срезами рынка."""
+    engine = get_engine()
+    city_key = _validate_city_or_422(city)
+    return engine.get_h3_layers(
+        resolution=resolution,
+        min_listings=min_listings,
+        city=city_key,
+        slice_type=slice,
+    )
+
+
+@app.get("/api/v1/model-info", response_model=ModelInfoResponse, tags=["Metadata"])
+async def get_model_info(
+    city: Optional[str] = Query(None, description="Целевой город: moscow, spb, saratov"),
+):
+    """Метаинформация об обученных моделях по 3 городам, метриках Spatial CV и LightGBM сравнении."""
+    engine = get_engine()
+    city_key = _validate_city_or_422(city) if city is not None else None
+    return engine.get_model_info(city=city_key)
+
+
+@app.post("/api/v1/reload", tags=["Health"])
+async def reload_inference_engine():
+    """Горячая перезагрузка весов моделей и гео-слоев H3 после завершения Airflow DAG."""
+    engine = get_engine()
+    engine.reload()
+    return {
+        "status": "reloaded",
+        "model_loaded": engine.model is not None,
+        "loaded_cities": sorted(engine.models.keys()),
+    }
+
+
+if __name__ == "__main__":
+    uvicorn.run("ml_service.api.main:app", host="0.0.0.0", port=8000, reload=True)

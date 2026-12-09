@@ -1,0 +1,28 @@
+# Секреты и локальное окружение
+.env
+.env.*
+!.env.example
+.venv*/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Профили браузера и временные файлы парсера
+.chrome_profile*/
+parser/.chrome_profile*/
+*.tmp
+*.log
+*.key
+*.pem
+.ruff_cache/
+.pytest_cache/
+
+# Данные и артефакты локальной сборки
+/data/
+/legacy/
+/graphify-out/
+/thesis/
+/catboost_info/
+/web/node_modules/
+/web/dist/
+/web/.playwright-cli/

@@ -1,0 +1,47 @@
+services:
+  clickhouse:
+    ports: !reset []
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+  ml_service:
+    build:
+      dockerfile: ml_service/Dockerfile.vps
+    ports: !override ["127.0.0.1:8000:8000"]
+    restart: unless-stopped
+    group_add: ["2000"]
+    environment:
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+  airflow:
+    image: geoestate-airflow:latest
+    ports: !override ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
+    group_add: ["2000"]
+    environment:
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "1"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+  monitoring:
+    image: geoestate-airflow:latest
+    container_name: geoestate-monitoring
+    working_dir: /opt/geoestate
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - "umask 002; exec python -u -m parser.run_monitoring --continuous --collect-per-city 3 --check-per-city 216 90 18 --pause-seconds 5"
+    volumes:
+      - ./parser:/opt/geoestate/parser:ro
+      - ./data:/opt/geoestate/data
+    group_add: ["2000"]
+    shm_size: "1gb"
+    restart: unless-stopped
+    stop_signal: SIGINT
+    stop_grace_period: 2m
+    logging:
+      driver: local

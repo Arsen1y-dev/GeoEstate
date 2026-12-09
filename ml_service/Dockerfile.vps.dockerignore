@@ -1,0 +1,12 @@
+**
+!ml_service/
+!ml_service/**
+!pipeline/
+!pipeline/**
+!parser/
+!parser/**
+**/.chrome_profile*
+**/.chrome_profile*/**
+**/__pycache__
+**/.env*
+**/*.log

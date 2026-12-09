@@ -1,0 +1,138 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: light;
+    --chart-tick: #475569;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    --chart-tick: #cbd5e1;
+  }
+
+  body {
+    @apply min-h-screen overflow-x-hidden;
+    background: #f4f5f6;
+    color: #1c2026;
+  }
+
+  .dark body {
+    background: #111318;
+    color: #f1f3f5;
+  }
+
+  :focus-visible {
+    outline: 2px solid #155e59;
+    outline-offset: 2px;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  summary {
+    touch-action: manipulation;
+  }
+
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #e8efeb;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #a7b9b1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #70877d;
+}
+
+/* Keep the street map quieter than the market overlay. */
+.leaflet-container {
+  width: 100%;
+  height: 100%;
+  background: #e5e7eb !important;
+}
+
+.geoestate-basemap {
+  filter: grayscale(0.85);
+}
+
+.dark .leaflet-container {
+  background: #1e293b !important;
+}
+
+.dark .geoestate-basemap {
+  filter: grayscale(1) invert(0.9) brightness(0.9);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-tooltip-dark {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1px solid #334155 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5) !important;
+}
+
+.leaflet-popup-tip {
+  background: #0f172a !important;
+}
+
+/* View Transitions (/vercel-react-view-transitions) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-vt-kind="nav-forward"]::view-transition-old(root) {
+  animation-name: vt-fade-out-left;
+}
+
+html[data-vt-kind="nav-forward"]::view-transition-new(root) {
+  animation-name: vt-slide-in-right;
+}
+
+@keyframes vt-fade-out-left {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(-16px); }
+}
+
+@keyframes vt-slide-in-right {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* Reduced motion accessibility (/web-design-guidelines & /vercel-react-view-transitions) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+  }
+}

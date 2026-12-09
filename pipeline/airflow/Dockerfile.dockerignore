@@ -1,0 +1,5 @@
+**
+!parser/
+!parser/requirements.txt
+!ml_service/
+!ml_service/requirements.txt

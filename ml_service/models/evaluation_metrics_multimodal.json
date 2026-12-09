@@ -1,0 +1,194 @@
+{
+  "summary": {
+    "CatBoost_Spatial_H3_OSM": {
+      "MAE_mean": 10958816.59,
+      "MAPE_mean_pct": 30.65,
+      "R2_mean": 0.5334
+    },
+    "CatBoost_Multimodal_Spatial_NLP": {
+      "MAE_mean": 10938606.56,
+      "MAPE_mean_pct": 30.11,
+      "R2_mean": 0.5353
+    }
+  },
+  "delta_mape_pct": 0.54,
+  "nlp_total_importance_pct": 15.99,
+  "top_features": [
+    {
+      "feature": "area_total",
+      "importance": 30.297945387224157
+    },
+    {
+      "feature": "dist_center_km",
+      "importance": 11.953200308512374
+    },
+    {
+      "feature": "h3_res8",
+      "importance": 6.470848881585094
+    },
+    {
+      "feature": "building_age",
+      "importance": 3.458255304548359
+    },
+    {
+      "feature": "count_metro_1000m",
+      "importance": 3.322614863778936
+    },
+    {
+      "feature": "dist_parks_m",
+      "importance": 2.8691664535260912
+    },
+    {
+      "feature": "dist_healthcare_m",
+      "importance": 2.752830619290561
+    },
+    {
+      "feature": "dist_malls_m",
+      "importance": 2.688000325895082
+    },
+    {
+      "feature": "building_year",
+      "importance": 2.636712258062869
+    },
+    {
+      "feature": "area_living",
+      "importance": 2.532055925792578
+    },
+    {
+      "feature": "urban_quality_index",
+      "importance": 2.243941855723363
+    },
+    {
+      "feature": "nlp_emb_7",
+      "importance": 2.123476609742741
+    },
+    {
+      "feature": "dist_metro_m",
+      "importance": 2.0981891111708437
+    },
+    {
+      "feature": "nlp_emb_3",
+      "importance": 1.8106198915127927
+    },
+    {
+      "feature": "nlp_emb_2",
+      "importance": 1.791778325827548
+    },
+    {
+      "feature": "dist_schools_m",
+      "importance": 1.7619035775360032
+    },
+    {
+      "feature": "nlp_emb_0",
+      "importance": 1.7509765593492383
+    },
+    {
+      "feature": "nlp_emb_5",
+      "importance": 1.7256162950099923
+    },
+    {
+      "feature": "nlp_emb_4",
+      "importance": 1.7120266188232869
+    },
+    {
+      "feature": "floor_relative",
+      "importance": 1.618502178592709
+    }
+  ],
+  "features": {
+    "all_features": [
+      "rooms",
+      "area_total",
+      "area_living",
+      "building_year",
+      "building_age",
+      "floor_relative",
+      "is_first_floor",
+      "is_last_floor",
+      "dist_center_km",
+      "bathroom_separate",
+      "bathroom_combined",
+      "windows_courtyard",
+      "windows_street",
+      "renovation_design",
+      "renovation_euro",
+      "renovation_cosmetic",
+      "renovation_needs_repair",
+      "has_furniture",
+      "has_appliances",
+      "building_brick",
+      "building_monolith",
+      "building_panel",
+      "has_passenger_elevator",
+      "has_freight_elevator",
+      "parking_underground",
+      "deal_direct",
+      "dist_metro_m",
+      "count_metro_1000m",
+      "dist_schools_m",
+      "count_schools_1000m",
+      "dist_parks_m",
+      "count_parks_1000m",
+      "dist_malls_m",
+      "count_malls_1000m",
+      "dist_healthcare_m",
+      "count_healthcare_1000m",
+      "urban_quality_index",
+      "h3_res8",
+      "h3_res9",
+      "nlp_view_panoramic",
+      "nlp_view_water_or_kremlin",
+      "nlp_view_park",
+      "nlp_view_courtyard",
+      "nlp_has_dressing_room",
+      "nlp_has_master_bedroom",
+      "nlp_has_fireplace",
+      "nlp_has_terrace_penthouse",
+      "nlp_has_laundry_or_storage",
+      "nlp_is_club_house",
+      "nlp_renov_designer_luxury",
+      "nlp_renov_white_box",
+      "nlp_renov_needs_work",
+      "nlp_security_concierge",
+      "nlp_deal_free_sale",
+      "nlp_deal_mortgage_ready",
+      "nlp_deal_single_owner",
+      "nlp_emb_0",
+      "nlp_emb_1",
+      "nlp_emb_2",
+      "nlp_emb_3",
+      "nlp_emb_4",
+      "nlp_emb_5",
+      "nlp_emb_6",
+      "nlp_emb_7"
+    ],
+    "nlp_features": [
+      "nlp_view_panoramic",
+      "nlp_view_water_or_kremlin",
+      "nlp_view_park",
+      "nlp_view_courtyard",
+      "nlp_has_dressing_room",
+      "nlp_has_master_bedroom",
+      "nlp_has_fireplace",
+      "nlp_has_terrace_penthouse",
+      "nlp_has_laundry_or_storage",
+      "nlp_is_club_house",
+      "nlp_renov_designer_luxury",
+      "nlp_renov_white_box",
+      "nlp_renov_needs_work",
+      "nlp_security_concierge",
+      "nlp_deal_free_sale",
+      "nlp_deal_mortgage_ready",
+      "nlp_deal_single_owner",
+      "nlp_emb_0",
+      "nlp_emb_1",
+      "nlp_emb_2",
+      "nlp_emb_3",
+      "nlp_emb_4",
+      "nlp_emb_5",
+      "nlp_emb_6",
+      "nlp_emb_7"
+    ]
+  },
+  "n_samples": 10077
+}
