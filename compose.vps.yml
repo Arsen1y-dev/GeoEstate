@@ -50,7 +50,7 @@ services:
       - "4"
       - "2"
       - --pause-seconds
-      - "120"
+      - "30"
     ports: ["127.0.0.1:16081:6080"]
     environment:
       DISPLAY: ":99"
