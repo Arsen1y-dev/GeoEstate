@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from re import fullmatch
 from time import sleep
 from urllib.parse import urlsplit
 
@@ -74,6 +75,15 @@ def check_offer_page(
             "status": "closed",
             "message": "Карточка снята или отсутствует",
         }
+    if source == "yandex" and status == 200:
+        original = urlsplit(url)
+        destination = urlsplit(current_url)
+        if (
+            original.hostname == destination.hostname == "realty.yandex.ru"
+            and fullmatch(r"/offer/\d+/?", original.path)
+            and fullmatch(r"/[^/]+/kupit/kvartira(?:/[^/]+)*/?", destination.path)
+        ):
+            return {**probe, "status": "closed", "message": "Карточка недоступна: Яндекс перенаправил в каталог квартир"}
     if status not in {None, 0, 200} or extract_offer_key(
         current_url
     ) != extract_offer_key(url):
