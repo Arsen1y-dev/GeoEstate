@@ -36,6 +36,7 @@ ACTUALITY_FIELDS = (
 PAGE_LOAD_TIMEOUT = {"cian": 10}
 YANDEX_CHECK_INTERVAL = 0.72
 INTERACTIVE_CHECKS_PER_BROWSER = 3
+INTERACTIVE_CHECK_INTERVAL = 3.0
 CHECK_CITIES = ("moscow", "spb", "saratov")
 
 
@@ -174,6 +175,7 @@ def _run_actuality(
     headed = interactive_browser()
     use_http = only_source == "yandex" and not headed
     browser_checks = 0
+    next_browser_check = 0.0
     page_timeout = 30
     next_yandex_check = 0.0
     blocked_during_batch = Event()
@@ -187,7 +189,7 @@ def _run_actuality(
         return True
 
     def fetch(record):
-        nonlocal driver, page_timeout, browser_checks
+        nonlocal driver, page_timeout, browser_checks, next_browser_check
         if headed and driver is not None and browser_checks >= INTERACTIVE_CHECKS_PER_BROWSER:
             driver.quit()
             driver = None
@@ -200,8 +202,14 @@ def _run_actuality(
         if timeout != page_timeout:
             driver.set_page_load_timeout(timeout)
             page_timeout = timeout
+        delay = 0 if use_http else INTERACTIVE_CHECK_INTERVAL
+        if headed and record.get("source") == "yandex":
+            now = monotonic()
+            scheduled_start = max(now, next_browser_check)
+            delay = scheduled_start - now
+            next_browser_check = scheduled_start + INTERACTIVE_CHECK_INTERVAL
         return check_offer_page(
-            driver, record, delay=0 if use_http else 3.0,
+            driver, record, delay=delay,
             after_load=(
                 (lambda session: wait_for_yandex_captcha(session, should_stop))
                 if record.get("source") == "yandex" and headed
