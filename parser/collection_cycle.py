@@ -216,7 +216,8 @@ def collect_yandex_cycle(
             notify_finished=lambda *_: None,
         )
         counts = collector.collect(
-            limit=limit, skip_if_locked=True, should_stop=should_stop
+            limit=limit, recycle_every=3 if interactive_browser() else 150,
+            skip_if_locked=True, should_stop=should_stop,
         )
         if should_stop is not None and should_stop():
             counts["status"] = "stopped"

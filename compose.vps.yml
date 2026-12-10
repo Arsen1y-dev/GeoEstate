@@ -44,11 +44,11 @@ services:
       - parser.run_monitoring
       - --continuous
       - --collect-per-city
-      - "3"
-      - --check-per-city
       - "6"
+      - --check-per-city
+      - "12"
+      - "8"
       - "4"
-      - "2"
       - --pause-seconds
       - "30"
     ports: ["127.0.0.1:16081:6080"]
