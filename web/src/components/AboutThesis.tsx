@@ -30,6 +30,9 @@ const CITY_DISPLAY_NAMES: Record<string, string> = {
 const CITY_KEYS = ['moscow', 'spb', 'saratov'] as const;
 
 const FEATURE_LABELS_RU: Record<string, string> = {
+  latitude: 'Широта',
+  longitude: 'Долгота',
+  housing_grade: 'Класс жилья',
   area_total: 'Общая площадь (м²)',
   area_living: 'Жилая площадь (м²)',
   area_kitchen: 'Площадь кухни (м²)',
@@ -103,9 +106,13 @@ const MODEL_META_RU: Record<string, { label: string; features: string; highlight
     label: 'CatBoost Spatial + H3 + OSM',
     features: 'Табличные + H3 (res 8, 9) + OSM KDTree',
   },
+  CatBoost_Quick: {
+    label: 'CatBoost · быстрая оценка',
+    features: 'Площадь, комнаты и расположение',
+  },
   CatBoost_Spatial_H3_OSM: {
-    label: 'CatBoost Spatial + H3 + OSM + NLP (ВКР)',
-    features: 'Tab + H3 (res 8, 9) + OSM + NLP (ВКР)',
+    label: 'CatBoost · подробная оценка',
+    features: 'Характеристики квартиры, расположение и описание',
     highlight: true,
   },
   CatBoost_Multimodal: {
@@ -223,6 +230,13 @@ function inferFeatureCategory(rawName: string, provided?: string): string {
 
 function formatFeatureNameRu(rawName: string): string {
   if (FEATURE_LABELS_RU[rawName]) return FEATURE_LABELS_RU[rawName];
+  const osm = rawName.match(/^osm_(metro|schools|parks|malls|healthcare)_(?:count_(\d+)m|fifth_m)$/);
+  if (osm) {
+    const categories: Record<string, string> = {
+      metro: 'Метро', schools: 'Школы', parks: 'Парки', malls: 'ТЦ', healthcare: 'Медучреждения',
+    };
+    return categories[osm[1]] + (osm[2] ? ` в радиусе ${osm[2]} м` : ' — до 5-го объекта');
+  }
   if (rawName.startsWith('nlp_rubert_svd_') || rawName.startsWith('rubert_svd_')) {
     const idx = rawName.split('_').pop();
     return `Семантический признак ${idx}`;
@@ -258,8 +272,9 @@ function pickLightGbmMetric(citySummary: CityModelSummary): ModelMetricEntry | n
 }
 
 export const AboutThesis: React.FC = () => {
-  const { state, meta } = useGeoEstate();
-  const [selectedAboutCity, setSelectedAboutCity] = useState<string>(state.selectedCity || 'moscow');
+  const { state, meta, actions } = useGeoEstate();
+  const selectedAboutCity = state.selectedCity;
+  const setSelectedAboutCity = actions.setSelectedCity;
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(meta.modelInfo);
 
   useEffect(() => {
@@ -385,13 +400,6 @@ export const AboutThesis: React.FC = () => {
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">Методика и качество</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Сравните результаты проверки моделей для выбранного города.</p>
         </div>
-        <div className="flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1 w-fit" role="group" aria-label="Город для сводных метрик">
-          {CITY_KEYS.map((city) => (
-            <button key={city} type="button" aria-pressed={selectedAboutCity === city} onClick={() => setSelectedAboutCity(city)} className={`px-3 py-2 rounded-lg text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${selectedAboutCity === city ? 'bg-[#155e59] text-white' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
-              {CITY_DISPLAY_NAMES[city]}
-            </button>
-          ))}
-        </div>
       </div>
 
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Метрики модели">
@@ -402,7 +410,7 @@ export const AboutThesis: React.FC = () => {
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">Средняя ошибка MAPE</p>
-          <p className="mt-2 text-xl sm:text-2xl font-semibold font-mono tabular-nums text-[#155e59] dark:text-teal-300">{activePrimaryMetric ? `${activePrimaryMetric.MAPE_mean_pct.toFixed(2)}%` : '—'}</p>
+          <p className="mt-2 text-xl sm:text-2xl font-semibold font-mono tabular-nums text-[#0071eb] dark:text-brand-300">{activePrimaryMetric ? `${activePrimaryMetric.MAPE_mean_pct.toFixed(2)}%` : '—'}</p>
           <p className="mt-1 text-xs text-slate-500">пространственная CV</p>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
@@ -417,13 +425,13 @@ export const AboutThesis: React.FC = () => {
         </div>
       </section>
       <p className="text-xs text-slate-500 dark:text-slate-400 -mt-2">
-        Метрики рассчитаны на 5 пространственных фолдах по родительским ячейкам H3 Res 6. H3 делит город на шестиугольные области; значения для выбранного города загружаются из API модели.
+        Для подробной оценки две модели с равными весами прогнозируют логарифм цены за м². Для быстрой оценки достаточно адреса, площади и числа комнат. В обоих случаях итоговая цена учитывает площадь. Ошибка рассчитана по пяти пространственным разбиениям H3 Res 6. Средние значения дают одинаковый вес каждому разбиению, интервалы рассчитаны по всем контрольным объявлениям.
       </p>
 
       {/* Scientific Novelty & Goals */}
       <div className="hidden">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="flex items-center space-x-3 text-teal-600 dark:text-teal-400">
+          <div className="flex items-center space-x-3 text-brand-600 dark:text-brand-400">
             <Award className="w-5 h-5" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Научная новизна</h2>
           </div>
@@ -458,25 +466,25 @@ export const AboutThesis: React.FC = () => {
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="flex items-center space-x-3 text-teal-600 dark:text-teal-400">
+          <div className="flex items-center space-x-3 text-brand-600 dark:text-brand-400">
             <Cpu className="w-5 h-5" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Практическая ценность</h2>
           </div>
           <ul className="space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <li className="flex items-start space-x-2">
-              <CheckCircle className="w-4 h-4 text-teal-500 dark:text-teal-400 shrink-0 mt-0.5" />
+              <CheckCircle className="w-4 h-4 text-brand-500 dark:text-brand-400 shrink-0 mt-0.5" />
               <span>
                 <b>Масштабный мульти-источниковый сбор и жизненный цикл:</b> Распределенный парсер с нормализацией атрибутов, историей цен (<code className="font-mono">price_history</code>) и сохранением архивных сделок без потери данных.
               </span>
             </li>
             <li className="flex items-start space-x-2">
-              <CheckCircle className="w-4 h-4 text-teal-500 dark:text-teal-400 shrink-0 mt-0.5" />
+              <CheckCircle className="w-4 h-4 text-brand-500 dark:text-brand-400 shrink-0 mt-0.5" />
               <span>
                 <b>Радар ценовых отклонений и доля архивных карточек в H3:</b> Поиск объявлений с заметным расхождением цены и оценки модели; карта показывает долю карточек, снятых с публикации, а не подтверждённые сделки.
               </span>
             </li>
             <li className="flex items-start space-x-2">
-              <CheckCircle className="w-4 h-4 text-teal-500 dark:text-teal-400 shrink-0 mt-0.5" />
+              <CheckCircle className="w-4 h-4 text-brand-500 dark:text-brand-400 shrink-0 mt-0.5" />
               <span>
                 <b>Высокопроизводительное OLAP-хранилище и Airflow-оркестрация:</b> Колоночная СУБД ClickHouse (<code className="font-mono">ReplacingMergeTree</code>), автоконтроль дрейфа PSI/KS и регулярное дообучение по 3 городам.
               </span>
@@ -489,7 +497,7 @@ export const AboutThesis: React.FC = () => {
       {cityEntries.length > 0 && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center space-x-3 text-teal-600 dark:text-teal-400">
+            <div className="flex items-center space-x-3 text-brand-600 dark:text-brand-400">
               <Globe className="w-5 h-5" />
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Сравнительная сводка моделей по 3 целевым городам
@@ -525,7 +533,7 @@ export const AboutThesis: React.FC = () => {
                       onClick={() => setSelectedAboutCity(cityKey)}
                       className={`cursor-pointer transition-colors ${
                         isCurrent
-                          ? 'bg-teal-50/80 dark:bg-teal-950/40'
+                          ? 'bg-brand-50/80 dark:bg-brand-950/40'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
@@ -544,7 +552,7 @@ export const AboutThesis: React.FC = () => {
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
                         {primary ? `${primary.MAPE_mean_pct.toFixed(2)}%` : '—'}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-teal-600 dark:text-teal-300">
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-brand-600 dark:text-brand-300">
                         {primary ? primary.R2_mean.toFixed(4) : '—'}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-600 dark:text-amber-300">
@@ -565,7 +573,7 @@ export const AboutThesis: React.FC = () => {
       {/* Model Benchmark Results Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center space-x-3 text-teal-600 dark:text-teal-400">
+          <div className="flex items-center space-x-3 text-brand-600 dark:text-brand-400">
             <BarChart3 className="w-5 h-5" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               Экспериментальные результаты валидации (Spatial Block CV)
@@ -578,10 +586,10 @@ export const AboutThesis: React.FC = () => {
                 <button
                   key={c}
                   type="button"
-                  onClick={() => setSelectedAboutCity(c)}
+                  aria-pressed={selectedAboutCity === c} onClick={() => setSelectedAboutCity(c)}
                   className={`px-2.5 py-1 rounded font-semibold transition-colors ${
                     selectedAboutCity === c
-                      ? 'bg-teal-700 text-white'
+                      ? 'bg-brand-700 text-white'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -628,14 +636,14 @@ export const AboutThesis: React.FC = () => {
                   key={row.key}
                   className={
                     row.highlight
-                      ? 'bg-teal-50/80 dark:bg-teal-950/40 border-l-4 border-teal-500'
+                      ? 'bg-brand-50/80 dark:bg-brand-950/40 border-l-4 border-brand-500'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                   }
                 >
                   <td
                     className={`py-3 px-4 font-semibold ${
                       row.highlight
-                        ? 'font-bold text-teal-700 dark:text-teal-300'
+                        ? 'font-bold text-brand-700 dark:text-brand-300'
                         : 'text-slate-700 dark:text-slate-300'
                     }`}
                   >
@@ -644,7 +652,7 @@ export const AboutThesis: React.FC = () => {
                   <td
                     className={`py-3 px-4 ${
                       row.highlight
-                        ? 'text-teal-900 dark:text-teal-200'
+                        ? 'text-brand-900 dark:text-brand-200'
                         : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
@@ -689,7 +697,7 @@ export const AboutThesis: React.FC = () => {
       <div className="grid grid-cols-1 gap-6">
         <div className="min-w-0 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2 text-teal-600 dark:text-teal-400">
+            <div className="flex items-center space-x-2 text-brand-600 dark:text-brand-400">
               <Layers className="w-5 h-5" />
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Вклад данных в оценку ({CITY_DISPLAY_NAMES[selectedAboutCity] || selectedAboutCity})
@@ -740,7 +748,7 @@ export const AboutThesis: React.FC = () => {
                   {topFeaturesData.map((entry, index) => {
                     const color =
                       entry.category === 'NLP'
-                        ? '#155e59'
+                        ? '#0071eb'
                         : entry.category === 'H3'
                         ? '#64748b'
                         : entry.category === 'OSM'
@@ -753,7 +761,7 @@ export const AboutThesis: React.FC = () => {
             </ResponsiveContainer>
           </div>
           <details className="border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
-            <summary className="cursor-pointer font-medium text-teal-800 dark:text-teal-300">
+            <summary className="cursor-pointer font-medium text-brand-800 dark:text-brand-300">
               Показать вклад признаков списком
             </summary>
             <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
@@ -771,7 +779,7 @@ export const AboutThesis: React.FC = () => {
 
         <div className="min-w-0 overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2 text-teal-600 dark:text-teal-400">
+            <div className="flex items-center space-x-2 text-brand-600 dark:text-brand-400">
               <BarChart3 className="w-5 h-5" />
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Ошибка оценки по группам квартир (MAPE)
@@ -827,7 +835,7 @@ export const AboutThesis: React.FC = () => {
                   {sliceChartData.map((entry, index) => {
                     const color =
                       entry.group === 'lifecycle'
-                        ? '#155e59'
+                        ? '#0071eb'
                         : '#829b90';
                     return <Cell key={`slice-cell-${index}`} fill={color} />;
                   })}
@@ -836,7 +844,7 @@ export const AboutThesis: React.FC = () => {
             </ResponsiveContainer>
           </div>
           <details className="border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
-            <summary className="cursor-pointer font-medium text-teal-800 dark:text-teal-300">
+            <summary className="cursor-pointer font-medium text-brand-800 dark:text-brand-300">
               Показать ошибку по группам списком
             </summary>
             <dl className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
@@ -858,14 +866,14 @@ export const AboutThesis: React.FC = () => {
 
       {/* System Architecture */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-        <div className="flex items-center space-x-3 text-teal-600 dark:text-teal-400">
+        <div className="flex items-center space-x-3 text-brand-600 dark:text-brand-400">
           <GitBranch className="w-5 h-5" />
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">Архитектурный конвейер системы</h2>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 text-xs">
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-            <span className="font-mono text-teal-500 dark:text-teal-400 font-bold text-[10px]">01 / СБОР И ТРЕКИНГ</span>
+            <span className="font-mono text-brand-500 dark:text-brand-400 font-bold text-[10px]">01 / СБОР И ТРЕКИНГ</span>
             <p className="font-bold text-slate-900 dark:text-white">Парсеры и актуальность</p>
             <p className="text-slate-500 dark:text-slate-400 text-[11px]">
               Headless Chromium, контроль актуальности и архив объявлений, снятых с публикации.

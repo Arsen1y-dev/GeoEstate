@@ -122,6 +122,10 @@ class SpatialMetricsSummary(BaseModel):
 
 class PredictionResponse(BaseModel):
     """Результат предиктивной оценки стоимости объекта недвижимости."""
+    input_mode: Literal["quick", "detailed"] = "detailed"
+    comparable_count: int = Field(0, description="Число использованных аналогов")
+    repriced_count: int = Field(0, description="Сколько аналогов изменили цену с первого наблюдения")
+    comparable_adjustment_rub: float = Field(0.0, description="Общая поправка по аналогам в рублях")
     predicted_price: float
     predicted_price_per_m2: float
     confidence_interval: ConfidenceInterval

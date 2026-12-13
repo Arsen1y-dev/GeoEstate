@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useMemo, useDeferredValue, useRef } from 'react';
 import {
-  TrendingUp,
   Search,
   RefreshCw,
   ChevronsLeft,
@@ -11,8 +10,6 @@ import {
   Calculator,
   X,
   MapPin,
-  EyeOff,
-  Archive,
   Clock,
   ShieldCheck,
   AlertCircle,
@@ -93,20 +90,16 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
   } | null>(null);
   const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
 
-  // Close Investigation Side Panel on Escape key (/web-design-guidelines)
+  const inspector = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        runWithViewTransition('panel-toggle', () => setSelectedItem(null));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    if (selectedItem && !inspector.current?.open) inspector.current?.showModal();
+    if (!selectedItem) inspector.current?.close();
+  }, [selectedItem]);
 
   const loadData = async (minPct: number, city: string) => {
     const request = ++loadId.current;
     setLoading(true);
+    setData(null);
     setError(null);
     setSelectedItem(null);
     setActualityFeedback(null);
@@ -151,6 +144,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
 
   // Fetch price history on demand if selected item lacks embedded history
   useEffect(() => {
+    setLoadingHistory(false);
     if (!selectedItem) return;
     setActualityFeedback(null);
 
@@ -219,7 +213,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
     }
 
     if (deferredSearchQuery.trim()) {
-      const q = deferredSearchQuery.toLowerCase();
+      const q = deferredSearchQuery.trim().toLowerCase();
       items = items.filter(
         (item) =>
           item.address.toLowerCase().includes(q) ||
@@ -262,6 +256,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
     setCheckingActuality(true);
     setActualityFeedback(null);
 
+    const request = loadId.current;
     const targetOfferId = selectedItem.offer_id;
     const targetCity = selectedItem.city || selectedCity;
 
@@ -273,6 +268,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
         selectedItem.source
       );
 
+      if (request !== loadId.current) return;
       const wasClosed = Boolean(selectedItem.is_closed);
       const nowClosed = Boolean(res.is_closed);
       const newActualPrice =
@@ -335,6 +331,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
             : 'Объявление актуально и активно на площадке.'),
       });
     } catch (err: any) {
+      if (request !== loadId.current) return;
       setActualityFeedback({
         type: 'error',
         message: err.message || 'Не удалось выполнить живую проверку актуальности.',
@@ -377,15 +374,12 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2">
-            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 dark:text-emerald-400">
-              <TrendingUp className="w-6 h-6" />
-            </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
               Радар отклонений
             </h1>
           </div>
           <p className="mt-2 text-slate-600 dark:text-slate-400 text-sm max-w-3xl">
-            Задайте порог отклонения и откройте объявление для подробностей. Разница с оценкой — не прибыль.
+            Здесь собраны предложения дешевле оценки модели. Разница в цене не гарантирует прибыль.
           </p>
         </div>
 
@@ -393,7 +387,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
           type="button"
           onClick={() => loadData(minDiscount, selectedCity)}
           disabled={loading}
-          className="inline-flex items-center space-x-2 px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors font-medium text-sm self-start disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+          className="inline-flex items-center space-x-2 px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors font-medium text-sm self-start disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           <span>Обновить список</span>
@@ -450,8 +444,8 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
       )}
 
       {/* Filter and Search Bar (relative z-30 per /building-data-apps checklist) */}
-      <div className="relative z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px]">
+      <div className="relative z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-end justify-between gap-3">
+        <div className="relative flex-1 min-w-[215px]">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <label htmlFor="anomaly-search" className="sr-only">
             По адресу или номеру объявления
@@ -465,115 +459,56 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
               setSearchQuery(e.target.value);
               setCurrentPage(1);
             }}
-            className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 py-2 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-teal-500"
+            className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 h-11 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-500"
           />
         </div>
 
-        {/* Hide Sold / Show Archive Toggle Pill */}
-        <div
-          className="flex items-center bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-xs"
-          role="group"
-          aria-label="Фильтр актуальности лотов"
-        >
-          <button
-            type="button"
-            aria-pressed={hideSold}
-            title={
-              loadedActiveCount < activeCount
-                ? `Загружено топ-${loadedActiveCount} из ${activeCount} активных предложений`
-                : undefined
-            }
-            onClick={() => {
-              setHideSold(true);
-              setCurrentPage(1);
-            }}
-            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-              hideSold
-                ? 'bg-teal-700 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-            <span>Скрывать снятые</span>
-            <span className="font-mono tabular-nums opacity-80">({activeCount})</span>
+        <div className="market-segments w-full sm:w-auto" role="group" aria-label="Статус объявлений">
+          <button type="button" aria-pressed={hideSold} onClick={() => { setHideSold(true); setCurrentPage(1); }}>
+            Активные
           </button>
-          <button
-            type="button"
-            aria-pressed={!hideSold}
-            title={`Архив: показано ${loadedClosedCount} из ${closedCount}`}
-            onClick={() => {
-              setHideSold(false);
-              setCurrentPage(1);
-            }}
-            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-              !hideSold
-                ? 'bg-amber-800 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Показать архив ({closedCount})</span>
+          <button type="button" aria-pressed={!hideSold} onClick={() => { setHideSold(false); setCurrentPage(1); }}>
+            С архивом
           </button>
         </div>
-
-        <div className="flex items-center space-x-2 text-xs">
-          <label
-            htmlFor="filter-discount"
-            className="text-slate-500 dark:text-slate-400 font-semibold whitespace-nowrap"
-          >
-            Цена ниже оценки минимум на:
-          </label>
-          <select
-            id="filter-discount"
-            value={minDiscount}
-            onChange={(e) => setMinDiscount(Number(e.target.value))}
-            className="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-teal-500"
-          >
-            <option value={10}>&ge; 10%</option>
-            <option value={15}>&ge; 15%</option>
-            <option value={20}>&ge; 20%</option>
-            <option value={25}>&ge; 25%</option>
-            <option value={30}>&ge; 30%</option>
+        <label className="filter-field">Ниже оценки
+          <select id="filter-discount" value={minDiscount} onChange={event => setMinDiscount(Number(event.target.value))}>
+            {[10, 15, 20, 25, 30].map(value => <option key={value} value={value}>От {value}%</option>)}
           </select>
-        </div>
-
-        <div className="flex items-center space-x-2 text-xs">
-          <label htmlFor="filter-rooms" className="text-slate-500 dark:text-slate-400 font-semibold">
-            Комнат:
-          </label>
-          <select
-            id="filter-rooms"
-            value={roomFilter}
-            onChange={(e) => {
-              setRoomFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-teal-500"
-          >
-            <option value="all">Все комнатности</option>
+        </label>
+        <label className="filter-field">Комнаты
+          <select id="filter-rooms" value={roomFilter} onChange={event => {
+            setRoomFilter(event.target.value);
+            setCurrentPage(1);
+          }}>
+            <option value="all">Любые</option>
             <option value="0">Студия</option>
-            <option value="1">1 комнатная</option>
-            <option value="2">2 комнатная</option>
-            <option value="3">3 комнатная</option>
-            <option value="4">4+ комнатная</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4 и более</option>
           </select>
-        </div>
-
-        <div className="flex min-w-0 max-w-full items-center gap-2 text-xs">
-          <label htmlFor="filter-sort" className="text-slate-500 dark:text-slate-400 font-semibold">
-            Сортировка:
-          </label>
-          <select
-            id="filter-sort"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as 'discount' | 'profit' | 'price')}
-            className="min-w-0 flex-1 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-teal-500"
-          >
-            <option value="discount">По отклонению цены (%)</option>
-            <option value="profit">По отклонению цены (₽)</option>
-            <option value="price">По цене предложения</option>
+        </label>
+        <label className="filter-field">Сортировка
+          <select id="filter-sort" value={sortBy} onChange={event => {
+            setSortBy(event.target.value as typeof sortBy);
+            setCurrentPage(1);
+          }}>
+            <option value="discount">По разнице в %</option>
+            <option value="profit">По разнице в ₽</option>
+            <option value="price">Сначала дешевле</option>
           </select>
-        </div>
+        </label>
+        {(minDiscount !== 15 || roomFilter !== 'all' || !hideSold || searchQuery || sortBy !== 'discount') && (
+          <button type="button" className="link-action p-2" onClick={() => {
+            setMinDiscount(15);
+            setRoomFilter('all');
+            setHideSold(true);
+            setSearchQuery('');
+            setSortBy('discount');
+            setCurrentPage(1);
+          }}>Сбросить фильтры</button>
+        )}
       </div>
 
       {error && (
@@ -582,13 +517,8 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
         </div>
       )}
 
-      {/* Main Content Split: Primary Table + Conditional Investigation Side Panel (/building-data-apps) */}
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-        <div
-          className={`w-full ${
-            selectedItem ? 'lg:w-2/3' : 'lg:w-full'
-          } transition-[width] duration-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm`}
-        >
+        <div className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
           <div className="hidden lg:block overflow-x-auto max-h-[640px]">
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
@@ -606,7 +536,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                 {loading ? (
                   <tr>
                     <td colSpan={7} className="py-12 text-center text-slate-400">
-                      <div className="inline-block w-8 h-8 border-4 border-teal-500 border-t-transparent rounded-full animate-spin mb-2" />
+                      <div className="inline-block w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full animate-spin mb-2" />
                       <p>Загружаем объявления…</p>
                     </td>
                   </tr>
@@ -618,7 +548,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                         <button
                           type="button"
                           onClick={() => setHideSold(false)}
-                          className="ml-2 text-teal-500 hover:underline font-semibold"
+                          className="ml-2 text-brand-500 hover:underline font-semibold"
                         >
                           Показать архив ({closedCount})
                         </button>
@@ -643,7 +573,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                         }
                         className={`cursor-pointer transition-colors ${
                           isSelected
-                            ? 'bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-950/80'
+                            ? 'bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 dark:hover:bg-brand-950/80'
                             : isClosed
                             ? 'bg-slate-50/70 dark:bg-slate-900/40 opacity-80 hover:bg-slate-100 dark:hover:bg-slate-800/50'
                             : 'hover:bg-slate-100 dark:hover:bg-slate-800/50'
@@ -714,7 +644,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-teal-600 dark:text-teal-300 whitespace-nowrap">
+                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-brand-600 dark:text-brand-300 whitespace-nowrap">
                           {formatNum(item.predicted_price)} ₽
                           <div className="text-[10px] text-slate-500 font-normal">
                             {formatNum(item.predicted_price / item.area_total)} ₽/м²
@@ -756,13 +686,13 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
               <div className="py-10 text-center text-sm text-slate-500">
                 По выбранным условиям объявлений нет.
                 {hideSold && closedCount > 0 && (
-                  <button type="button" onClick={() => setHideSold(false)} className="ml-2 font-semibold text-teal-700 dark:text-teal-300 underline underline-offset-2">Показать архив</button>
+                  <button type="button" onClick={() => setHideSold(false)} className="ml-2 font-semibold text-brand-700 dark:text-brand-300 underline underline-offset-2">Показать архив</button>
                 )}
               </div>
             ) : paginatedItems.map((item) => {
               const isSelected = selectedItem?.offer_id === item.offer_id;
               return (
-                <button key={item.offer_id} type="button" aria-pressed={isSelected} onClick={() => runWithViewTransition('panel-toggle', () => setSelectedItem(item))} className={`w-full text-left rounded-xl border p-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${isSelected ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'}`}>
+                <button key={item.offer_id} type="button" aria-pressed={isSelected} onClick={() => runWithViewTransition('panel-toggle', () => setSelectedItem(item))} className={`w-full text-left rounded-xl border p-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${isSelected ? 'border-brand-600 bg-brand-50 dark:bg-brand-950/40' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'}`}>
                   <div className="flex items-start justify-between gap-3">
                     <span className="font-semibold text-sm text-slate-900 dark:text-white leading-snug">{item.address || 'Адрес не указан'}</span>
                     {item.is_closed && <span className="shrink-0 rounded-md bg-amber-100 dark:bg-amber-950/50 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">Снято</span>}
@@ -770,7 +700,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                   <span className="block mt-1 text-xs text-slate-500">{item.rooms === 0 ? 'Студия' : `${item.rooms}-комн.`} · {item.area_total.toFixed(1)} м²</span>
                   <span className="grid grid-cols-3 gap-2 mt-3">
                     <span><span className="block text-[10px] text-slate-500">Цена в объявлении</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-white">{formatNum(item.actual_price)} ₽</span></span>
-                    <span><span className="block text-[10px] text-slate-500">Оценка модели</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-teal-800 dark:text-teal-300">{formatNum(item.predicted_price)} ₽</span></span>
+                    <span><span className="block text-[10px] text-slate-500">Оценка модели</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-brand-800 dark:text-brand-300">{formatNum(item.predicted_price)} ₽</span></span>
                     <span><span className="block text-[10px] text-slate-500">Цена ниже оценки</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">{item.undervalued_pct.toFixed(1)}%</span></span>
                   </span>
                 </button>
@@ -827,13 +757,16 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
           </div>
         </div>
 
-        {/* Investigation / Details Side Panel (w-1/3) */}
-        {selectedItem && (
-          <div className="w-full lg:w-1/3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-md space-y-5 transition-[width] duration-300">
+        <dialog ref={inspector} className="listing-sheet" aria-label="Сведения об объявлении"
+          onClose={() => setSelectedItem(null)} onClick={event => {
+            if (event.target === event.currentTarget) inspector.current?.close();
+          }}>
+          {selectedItem && (
+          <div className="p-5 sm:p-6 space-y-5">
             <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-teal-500/15 text-teal-600 dark:text-teal-300">
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-brand-500/15 text-brand-600 dark:text-brand-300">
                     Сведения об объявлении
                   </span>
                   {selectedItem.is_closed ? (
@@ -851,18 +784,44 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                   {selectedItem.area_total.toFixed(1)} м²
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center mt-0.5">
-                  <MapPin className="w-3.5 h-3.5 mr-1 text-teal-400 shrink-0" />
+                  <MapPin className="w-3.5 h-3.5 mr-1 text-brand-400 shrink-0" />
                   <span>{selectedItem.address}</span>
                 </p>
               </div>
               <button
                 type="button"
-                aria-label="Закрыть панель инспекции"
-                onClick={() => setSelectedItem(null)}
+                aria-label="Закрыть объявление"
+                onClick={() => inspector.current?.close()}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-2.5 pt-2">
+              {onEvaluateAnomaly && (
+                <button
+                  type="button"
+                  onClick={() => onEvaluateAnomaly(selectedItem)}
+                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-white bg-brand-700 hover:bg-brand-800 transition-colors flex items-center justify-center space-x-2 shadow-lg shadow-brand-600/25"
+                >
+                  <Calculator className="w-4 h-4" />
+                  <span>Сравнить с оценкой</span>
+                </button>
+              )}
+
+              {selectedItem.url && (
+                <a
+                  href={selectedItem.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center space-x-2"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>Открыть карточку объявления</span>
+                </a>
+              )}
             </div>
 
             {/* Lifecycle Status & Live Check Block */}
@@ -902,7 +861,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                 type="button"
                 onClick={handleCheckActuality}
                 disabled={checkingActuality}
-                className="w-full mt-1 py-2 px-3 rounded-lg font-semibold text-xs text-teal-700 dark:text-teal-200 bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/30 transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
+                className="w-full mt-1 py-2 px-3 rounded-lg font-semibold text-xs text-brand-700 dark:text-brand-200 bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 {checkingActuality ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -959,7 +918,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
               </div>
               <div className="bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/70 rounded-xl p-3">
                 <span className="text-slate-500 dark:text-slate-400 block">Оценка CatBoost</span>
-                <span className="text-base font-extrabold text-teal-600 dark:text-teal-300 font-mono tabular-nums mt-0.5 block">
+                <span className="text-base font-extrabold text-brand-600 dark:text-brand-300 font-mono tabular-nums mt-0.5 block">
                   {selectedItem.predicted_price.toLocaleString('ru-RU')} ₽
                 </span>
               </div>
@@ -983,7 +942,7 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
             <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-teal-500" />
+                  <History className="w-3.5 h-3.5 text-brand-500" />
                   <span>История цены</span>
                 </span>
                 <span className="text-[10px] font-mono tabular-nums text-slate-400">
@@ -1003,8 +962,8 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                   >
                     <defs>
                       <linearGradient id="priceHistoryFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#155e59" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#155e59" stopOpacity={0.02} />
+                        <stop offset="5%" stopColor="#0071eb" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#0071eb" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
@@ -1041,10 +1000,10 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
                     <Area
                       type="monotone"
                       dataKey="priceMln"
-                      stroke="#155e59"
+                      stroke="#0071eb"
                       strokeWidth={2}
                       fill="url(#priceHistoryFill)"
-                      dot={{ r: 3.5, fill: '#5b9084', stroke: '#173e3a', strokeWidth: 1.5 }}
+                      dot={{ r: 3.5, fill: '#62aeff', stroke: '#005bbc', strokeWidth: 1.5 }}
                       activeDot={{ r: 5 }}
                     />
                   </AreaChart>
@@ -1097,33 +1056,10 @@ export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
               )}
             </div>
 
-            {/* Action Buttons */}
-            <div className="space-y-2.5 pt-2">
-              {onEvaluateAnomaly && (
-                <button
-                  type="button"
-                  onClick={() => onEvaluateAnomaly(selectedItem)}
-                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-white bg-teal-700 hover:bg-teal-800 transition-colors flex items-center justify-center space-x-2 shadow-lg shadow-teal-600/25"
-                >
-                  <Calculator className="w-4 h-4" />
-                  <span>Перенести параметры в оценку</span>
-                </button>
-              )}
 
-              {selectedItem.url && (
-                <a
-                  href={selectedItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center space-x-2"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Открыть карточку объявления</span>
-                </a>
-              )}
-            </div>
           </div>
-        )}
+          )}
+        </dialog>
       </div>
     </div>
   );

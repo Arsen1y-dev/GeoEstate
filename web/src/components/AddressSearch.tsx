@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MapPin, Search } from 'lucide-react';
+import { MapPin, Map } from 'lucide-react';
 
 export type PlaceKind = 'address' | 'area' | 'metro';
 export type Place = [label: string, latitude: number, longitude: number, kind: PlaceKind];
@@ -8,6 +8,7 @@ interface Props {
   city: string;
   selectedLabel: string;
   suggestions: Place[];
+  onOpenMap: () => void;
   onSelect: (place: Place) => void;
   onDraftChange: (draft: boolean) => void;
 }
@@ -22,7 +23,7 @@ function normalize(text: string) {
   return text.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
 }
 
-export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDraftChange }: Props) {
+export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange }: Props) {
   const [query, setQuery] = useState(selectedLabel);
   const [places, setPlaces] = useState<Place[]>([]);
   const [open, setOpen] = useState(false);
@@ -93,11 +94,14 @@ export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDr
 
   return (
     <div className="relative min-w-0">
-      <label htmlFor="calc-location" className="block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
-        {city === 'saratov' ? 'Адрес или район' : 'Адрес, район или метро'}
-      </label>
+      <div className="flex items-center justify-between mb-2">
+        <label htmlFor="calc-location">Местоположение</label>
+        <button type="button" className="link-action" onClick={onOpenMap}>
+          <Map size={16} aria-hidden="true" /> На карте
+        </button>
+      </div>
       <div className="relative">
-        <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
+        <MapPin aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 h-[18px] w-[18px] text-slate-500 dark:text-slate-400 pointer-events-none" />
         <input
           id="calc-location"
           name="location"
@@ -115,7 +119,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDr
             if (query === selectedLabel) event.currentTarget.select();
             setOpen(true);
           }}
-          onBlur={() => setOpen(false)}
+          onBlur={() => { setOpen(false); setActive(-1); }}
           onChange={(event) => {
             setQuery(event.target.value);
             onDraftChange(event.target.value !== selectedLabel);
@@ -143,7 +147,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDr
               select(options[Math.max(0, active)]);
             }
           }}
-          className="w-full min-h-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-9 pr-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+          className="calc-field pl-10 pr-3"
         />
       </div>
       {open && options.length > 0 && (
@@ -158,7 +162,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDr
               onClick={() => select(place)}
               className={`flex min-h-11 cursor-pointer gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 ${index === active ? 'bg-slate-100 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}`}
             >
-              <MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+              <MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-brand-700 dark:text-brand-400" />
               <span className="min-w-0 break-words">
                 {place[0]}
                 <span className="block text-xs text-slate-600 dark:text-slate-400">{kinds[place[3]]}</span>
@@ -167,7 +171,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onSelect, onDr
           ))}
         </ul>
       )}
-      <p id="calc-location-help" role="status" className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
+      <p id="calc-location-help" role="status" className={open && !options.length ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
         {open && !options.length && state === 'loading' ? 'Загружаем подсказки…'
           : open && !options.length && state === 'error' ? 'Адреса недоступны. Выберите район или точку на карте.'
           : open && !options.length ? 'Совпадений нет. Попробуйте название улицы или района.'

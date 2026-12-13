@@ -7,6 +7,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from functools import lru_cache
 from itertools import chain
 from pathlib import Path
 from re import fullmatch
@@ -49,8 +50,23 @@ def _saved_keys(raw_dir: Path, city: str) -> set[str]:
         "details_out_of_region.jsonl",
     )
     for path in (directory / name for directory in directories for name in names):
-        if not path.is_file():
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
             continue
+        keys.update(
+            _saved_file_keys(path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        )
+    return keys
+
+
+@lru_cache(maxsize=8192)
+def _saved_file_keys(
+    path: Path, inode: int, size: int, modified_ns: int, changed_ns: int
+) -> frozenset[str]:
+    """Reuse the parsed keys while a canonical or archived file is unchanged."""
+    keys = set()
+    try:
         with path.open(encoding="utf-8") as file:
             for line in file:
                 try:
@@ -63,7 +79,9 @@ def _saved_keys(raw_dir: Path, city: str) -> set[str]:
                     keys.add(f"yandex:{row['offer_id']}")
                 elif row.get("url"):
                     keys.add(extract_offer_key(str(row["url"])))
-    return keys
+    except FileNotFoundError:
+        pass
+    return frozenset(keys)
 
 
 def _prepare_city(raw_dir: Path, output: Path, city: str, limit: int) -> int:

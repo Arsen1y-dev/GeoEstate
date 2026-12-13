@@ -42,6 +42,10 @@ from ml_service.api.schemas import (
     SpatialMetricsSummary,
     normalize_city_name,
 )
+from ml_service.price_features import (
+    LOG_PPM, RADII, contributions_rub, housing_grade, load_spatial_engine, location_features, price_rub,
+)
+from ml_service.price_history import LocalPrices, PriceIndex, read_offers
 from parser.schema import compute_days_on_market, compute_price_change_pct, utc_now_iso
 from pipeline.feature_engineering.nlp_extractor import DOMAIN_PATTERNS
 from pipeline.feature_engineering.spatial_metrics import SpatialMetricsEngine
@@ -167,6 +171,9 @@ CITY_CONFIG: Dict[str, Dict[str, Any]] = {
 }
 
 FEATURE_NAMES_RU: Dict[str, str] = {
+    "latitude": "Расположение с севера на юг",
+    "longitude": "Расположение с запада на восток",
+    "housing_grade": "Класс жилья",
     "rooms": "Количество комнат",
     "area_total": "Общая площадь (м²)",
     "area_living": "Жилая площадь (м²)",
@@ -231,6 +238,15 @@ FEATURE_NAMES_RU: Dict[str, str] = {
     "nlp_deal_mortgage_ready": "NLP: Подходит под ипотеку",
     "nlp_deal_single_owner": "NLP: 1 взрослый собственник / без обременений",
 }
+
+for layer, name in {
+    "metro": "Станции метро", "schools": "Школы", "parks": "Парки",
+    "malls": "Торговые центры", "healthcare": "Медучреждения",
+}.items():
+    for radius in RADII:
+        FEATURE_NAMES_RU[f"osm_{layer}_count_{radius}m"] = f"{name} в радиусе {radius} м"
+    FEATURE_NAMES_RU[f"osm_{layer}_fifth_m"] = f"{name} — расстояние до пятого ближайшего объекта (м)"
+
 
 _LISTINGS_LIGHT_COLS = {
     "offer_id",
@@ -357,6 +373,7 @@ class RealEstateInferenceEngine:
         self.clickhouse_db = os.environ.get("CLICKHOUSE_DB", "real_estate")
 
         self.models: Dict[str, cb.CatBoostRegressor] = {}
+        self.quick_models: dict[str, cb.CatBoostRegressor] = {}
         self.explainers: Dict[str, shap.TreeExplainer] = {}
         self.city_metadata: Dict[str, Dict[str, Any]] = {}
         self.combined_metadata: Dict[str, Any] = {}
@@ -453,6 +470,7 @@ class RealEstateInferenceEngine:
     def _load_all(self) -> None:
         """Загружает модели, SHAP-эксплейнеры, OSM KDTree, H3-аналитику, аномалии и историю цен для всех 3 городов."""
         self.models.clear()
+        self.quick_models.clear()
         self.explainers.clear()
         self.city_metadata.clear()
         self.spatial_engines.clear()
@@ -460,6 +478,7 @@ class RealEstateInferenceEngine:
         self.h3_analytics_cache.clear()
         self.h3_volatility_maps.clear()
         self._listings_df_cache.clear()
+        self.price_indexes: Dict[str, PriceIndex] = {}
         self.live_offer_overrides = {c: {} for c in TARGET_CITIES}
         self.price_history_cache = {c: {} for c in TARGET_CITIES}
 
@@ -469,8 +488,6 @@ class RealEstateInferenceEngine:
                 self.combined_metadata = json.load(f)
 
         self._preload_h3_from_clickhouse()
-
-        poi_categories = ["metro", "schools", "malls", "healthcare", "parks"]
 
         for city_key in TARGET_CITIES:
             # 1. Метаданные города
@@ -488,21 +505,23 @@ class RealEstateInferenceEngine:
             if model_path.exists():
                 model = cb.CatBoostRegressor()
                 model.load_model(str(model_path))
+                features = self.city_metadata.get(city_key, {}).get("features", {}).get("all_features")
+                if features and features != model.feature_names_:
+                    raise ValueError(f"{city_key}: model and feature metadata do not match")
                 self.models[city_key] = model
+                quick_path = self.models_dir / f"catboost_quick_{city_key}.cbm"
+                if quick_path.exists() and self.city_metadata.get(city_key, {}).get("target") == LOG_PPM:
+                    quick = cb.CatBoostRegressor().load_model(str(quick_path))
+                    if not set(quick.feature_names_).issubset(model.feature_names_):
+                        raise ValueError(f"{city_key}: quick model uses unavailable features")
+                    self.quick_models[city_key] = quick
                 self.explainers[city_key] = shap.TreeExplainer(model)
                 logger.info("[%s] Загружена модель %s", city_key, model_path.name)
             else:
                 logger.warning("[%s] Файл модели не найден: %s", city_key, model_path)
 
             # 3. Локальный SpatialMetricsEngine (строго по POI данного города!)
-            poi_data: Dict[str, pd.DataFrame] = {}
-            for cat in poi_categories:
-                csv_file = self.geo_osm_dir / f"{city_key}_{cat}.csv"
-                if csv_file.exists():
-                    poi_data[cat] = pd.read_csv(csv_file)
-                elif cat != "metro":
-                    poi_data[cat] = pd.DataFrame(columns=["lat", "lon"])
-            self.spatial_engines[city_key] = SpatialMetricsEngine(poi_data)
+            self.spatial_engines[city_key] = load_spatial_engine(self.geo_osm_dir, city_key)
 
             # 4. Инвестиционные аномалии города
             anom_path = self.models_dir / f"undervalued_anomalies_{city_key}.csv"
@@ -530,6 +549,9 @@ class RealEstateInferenceEngine:
             self.h3_volatility_maps[city_key] = vol_map
 
             # 6. Загрузка локальных журналов актуальности и истории цен
+            offers = city_proc_dir / "enriched_listings.csv"
+            if self.city_metadata.get(city_key, {}).get("target") == LOG_PPM and offers.exists():
+                self.price_indexes[city_key] = PriceIndex(city_key, read_offers(offers))
             self._load_local_lifecycle_logs(city_key)
 
         if not self.models:
@@ -546,6 +568,7 @@ class RealEstateInferenceEngine:
 
     def _load_local_lifecycle_logs(self, city_key: str) -> None:
         """Читает локальные JSONL-журналы actuality_state и price_history для города."""
+        index = self.price_indexes.get(city_key)
         for base_dir in (self.raw_data_root / city_key, self.processed_data_root / city_key):
             state_path = base_dir / "actuality_state.jsonl"
             if state_path.exists() and state_path.stat().st_size > 0:
@@ -558,6 +581,8 @@ class RealEstateInferenceEngine:
                             st = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
+                        if index is not None:
+                            index.observe_record(st)
                         oid = str(st.get("offer_id") or "").strip()
                         if not oid:
                             continue
@@ -578,6 +603,8 @@ class RealEstateInferenceEngine:
                             pt = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
+                        if index is not None:
+                            index.observe_record(pt)
                         oid = str(pt.get("offer_id") or "").strip()
                         price_val = _safe_float(pt.get("price"), None)
                         if not oid or price_val is None or price_val <= 0:
@@ -651,6 +678,16 @@ class RealEstateInferenceEngine:
 
         return sorted(active_tags)
 
+    def _price_model(self, inp: ApartmentFeatureInput, city: str) -> cb.CatBoostRegressor:
+        if city in self.quick_models:
+            details = inp.model_dump(
+                exclude_unset=True, exclude_none=True,
+                exclude={"city", "latitude", "longitude", "rooms", "area_total", "is_studio", "custom_spatial_metrics"},
+            )
+            if not details and (not inp.is_studio or inp.rooms == 0):
+                return self.quick_models[city]
+        return self.models[city]
+
     def _prepare_features(
         self, inp: ApartmentFeatureInput
     ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
@@ -707,14 +744,15 @@ class RealEstateInferenceEngine:
                     spatial_feature_values[k] = v
 
         # 2. Табличные и производные признаки (с использованием обученных медиан при пропусках)
-        building_year = inp.building_year if inp.building_year else int(medians.get("building_year", 2010))
+        supplied = inp.model_fields_set if city_meta.get("target") == LOG_PPM else set(type(inp).model_fields)
+        building_year = (inp.building_year if "building_year" in supplied else None) or int(medians.get("building_year", 2010))
         building_age = max(0, 2026 - building_year)
         area_living = inp.area_living if inp.area_living is not None else round(inp.area_total * 0.6, 1)
         area_kitchen = inp.area_kitchen if inp.area_kitchen is not None else float(medians.get("area_kitchen", round(inp.area_total * 0.18, 1)))
         ceiling_height = inp.ceiling_height if inp.ceiling_height is not None else float(medians.get("ceiling_height", 2.7))
 
-        floor = inp.floor if inp.floor is not None else int(medians.get("floor", 5))
-        floors_total = inp.floors_total if inp.floors_total is not None else int(medians.get("floors_total", 12))
+        floor = (inp.floor if "floor" in supplied else None) or int(medians.get("floor", 5))
+        floors_total = (inp.floors_total if "floors_total" in supplied else None) or int(medians.get("floors_total", 12))
         floor_relative = round(float(np.clip(float(floor) / max(float(floors_total), 1.0), 0.0, 1.0)), 4)
         is_first_floor = 1 if floor == 1 else 0
         is_last_floor = 1 if floor == floors_total else 0
@@ -742,6 +780,9 @@ class RealEstateInferenceEngine:
         nlp_tag_set = set(nlp_tags)
 
         feature_dict: Dict[str, Any] = {
+            "latitude": inp.latitude,
+            "longitude": inp.longitude,
+            "housing_grade": housing_grade(inp.housing_class),
             "rooms": inp.rooms,
             "area_total": inp.area_total,
             "area_living": area_living,
@@ -794,6 +835,11 @@ class RealEstateInferenceEngine:
             feature_dict[tag_name] = 1 if tag_name in nlp_tag_set else 0
 
         feature_cols = city_meta.get("features", {}).get("all_features", list(feature_dict.keys()))
+        if any(col.startswith("osm_") for col in feature_cols):
+            coords = pd.DataFrame([{"latitude": inp.latitude, "longitude": inp.longitude}])
+            extra = location_features(coords, spatial_engine)
+            if not extra.empty:
+                feature_dict.update(extra.iloc[0].to_dict())
         for col in feature_cols:
             if col not in feature_dict:
                 feature_dict[col] = medians.get(col, 0.0)
@@ -812,6 +858,7 @@ class RealEstateInferenceEngine:
         extras = {
             "city_key": city_key,
             "min_price": float(city_cfg["min_price"]),
+            "target": city_meta.get("target", "price"),
             "h3_res8": h3_res8,
             "h3_res9": h3_res9,
             "spatial_metrics": spatial_info,
@@ -819,15 +866,29 @@ class RealEstateInferenceEngine:
         }
         return df_vec, df_vec_no_nlp, extras
 
+    def _local_prices(self, inp: ApartmentFeatureInput, city: str) -> LocalPrices:
+        index = self.price_indexes.get(city)
+        if index is None or city != _normalize_city(inp.city):
+            return LocalPrices()
+        floor = inp.floor if "floor" in inp.model_fields_set else None
+        return index.lookup(
+            inp.latitude, inp.longitude, inp.area_total, inp.rooms, datetime.now(timezone.utc), floor,
+        )
+
     def predict(self, inp: ApartmentFeatureInput) -> PredictionResponse:
         """Предиктивная оценка стоимости квартиры реальной моделью выбранного города (без ручного масштабирования)."""
         df_vec, df_vec_no_nlp, extras = self._prepare_features(inp)
         city_key = extras["city_key"]
-        model = self.models[city_key]
-        min_price = extras["min_price"]
-
-        pred_price = round(max(min_price, float(model.predict(df_vec)[0])), 0)
-        pred_no_nlp = round(max(min_price, float(model.predict(df_vec_no_nlp)[0])), 0)
+        model = self._price_model(inp, city_key)
+        df_vec = df_vec[model.feature_names_]
+        df_vec_no_nlp = df_vec_no_nlp[model.feature_names_]
+        raw = model.predict(pd.concat([df_vec, df_vec_no_nlp], ignore_index=True))
+        quick = model is self.quick_models.get(city_key)
+        local = self._local_prices(inp, city_key)
+        prices = price_rub(raw, inp.area_total, extras["min_price"], extras["target"])
+        pred_price, pred_no_nlp = [
+            round(local.adjust(float(price), quick, extras["min_price"]), 0) for price in prices
+        ]
         nlp_adj_rub = round(pred_price - pred_no_nlp, 0) if extras["nlp_tags"] else 0.0
         pred_per_m2 = round(pred_price / inp.area_total, 0)
 
@@ -837,6 +898,10 @@ class RealEstateInferenceEngine:
         upper = round(pred_price * (1.0 + rel_margin), 0)
 
         return PredictionResponse(
+            input_mode="quick" if quick else "detailed",
+            comparable_count=local.count,
+            repriced_count=local.repriced,
+            comparable_adjustment_rub=pred_price - round(float(prices[0]), 0),
             predicted_price=pred_price,
             predicted_price_per_m2=pred_per_m2,
             confidence_interval=ConfidenceInterval(
@@ -857,30 +922,36 @@ class RealEstateInferenceEngine:
         """Декомпозиция факторов ценообразования через TreeSHAP модели выбранного города."""
         df_vec, _, extras = self._prepare_features(inp)
         city_key = extras["city_key"]
-        model = self.models[city_key]
-        explainer = self.explainers[city_key]
-        min_price = extras["min_price"]
+        model = self._price_model(inp, city_key)
+        df_vec = df_vec[model.feature_names_]
+        pool = cb.Pool(df_vec, cat_features=model.get_cat_feature_indices())
+        shap_row = model.get_feature_importance(pool, type="ShapValues")[0]
+        base_val, shap_vals = float(shap_row[-1]), shap_row[:-1]
+        base_prediction = float(price_rub(
+            model.predict(df_vec)[0], inp.area_total, extras["min_price"], extras["target"]
+        ))
+        pred_price = round(base_prediction, 0)
+        if extras["target"] == LOG_PPM:
+            reference_area = self.city_metadata[city_key]["imputation_medians"]["area_total"]
+            base_val, shap_vals = contributions_rub(
+                base_val, shap_vals, df_vec.columns.get_loc("area_total"),
+                inp.area_total, reference_area, extras["min_price"],
+            )
 
-        pred_price = round(max(min_price, float(model.predict(df_vec)[0])), 0)
-
-        ev = explainer.expected_value
-        if isinstance(ev, (np.ndarray, list)):
-            base_val = float(np.ravel(ev)[0])
-        else:
-            base_val = float(ev)
-
-        shap_vals = explainer.shap_values(df_vec)
-        if isinstance(shap_vals, list):
-            shap_vals = shap_vals[0]
-        if hasattr(shap_vals, "ndim") and shap_vals.ndim > 1:
-            shap_vals = shap_vals[0]
+        # Largest-remainder rounding preserves the displayed total down to the ruble.
+        rounded = np.floor(shap_vals)
+        remainder = int(pred_price - round(base_val) - rounded.sum())
+        if 0 < remainder <= len(rounded):
+            rounded[np.argsort(rounded - shap_vals)[:remainder]] += 1
+        elif remainder:
+            rounded = np.round(shap_vals)
 
         contributions: List[ShapFactorContribution] = []
-        for feat_name, shap_val in zip(df_vec.columns, shap_vals):
+        for feat_name, shap_val in zip(df_vec.columns, rounded):
             raw_val = df_vec[feat_name].iloc[0]
             feat_val = raw_val.item() if hasattr(raw_val, "item") else raw_val
             val_ru = FEATURE_NAMES_RU.get(feat_name, feat_name)
-            shap_rounded = round(float(shap_val), 0)
+            shap_rounded = float(shap_val)
 
             if shap_rounded > 5_000:
                 direction = "increase"
@@ -898,6 +969,20 @@ class RealEstateInferenceEngine:
                     impact_direction=direction,
                 )
             )
+
+        local = self._local_prices(inp, city_key)
+        if local.count:
+            quick = model is self.quick_models.get(city_key)
+            adjusted = round(local.adjust(base_prediction, quick, extras["min_price"]), 0)
+            delta = adjusted - pred_price
+            contributions.append(ShapFactorContribution(
+                feature_name="local_comparables",
+                feature_label_ru="Цены похожих квартир по этим координатам",
+                feature_value=local.count,
+                shap_value_rub=delta,
+                impact_direction="increase" if delta > 5000 else "decrease" if delta < -5000 else "neutral",
+            ))
+            pred_price = adjusted
 
         sorted_contrib = sorted(contributions, key=lambda x: abs(x.shap_value_rub), reverse=True)
         top_positive = [c for c in sorted_contrib if c.shap_value_rub > 0][:5]
@@ -1521,6 +1606,8 @@ class RealEstateInferenceEngine:
                 "price_change_pct": price_change_pct,
             }
             self.live_offer_overrides[city_key][oid] = state_record
+            if city_key in self.price_indexes:
+                self.price_indexes[city_key].observe_record(state_record)
 
             # Точечное обновление только затронутых гексагонов без сброса всего H3-кэша
             self._update_h3_cache_for_offer(

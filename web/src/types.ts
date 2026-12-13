@@ -1,5 +1,8 @@
 export interface ApartmentInput {
   city?: string;
+  is_studio?: boolean;
+  housing_class?: string;
+  is_newbuilding?: boolean;
   rooms: number;
   area_total: number;
   area_living?: number;
@@ -24,7 +27,7 @@ export interface ApartmentInput {
   nlp_tags?: string[];
 }
 
-export type ValuationPrefill = Partial<ApartmentInput> & { locationLabel?: string };
+export type ValuationPrefill = Partial<ApartmentInput> & { locationLabel?: string; listingPrice?: number };
 
 export interface SpatialMetrics {
   dist_center_km: number;
@@ -42,6 +45,7 @@ export interface SpatialMetrics {
 }
 
 export interface PredictionResult {
+  input_mode?: 'quick' | 'detailed';
   predicted_price: number;
   predicted_price_per_m2: number;
   confidence_interval: {

@@ -8,7 +8,7 @@
 - Строгое сохранение закрытых/архивных сделок (is_closed == 1) в обучении и валидации.
 - Регионально-адаптивная фильтрация экстремальных выбросов по каждому городу.
 - 5-фолдовая пространственная блочная кросс-валидация (Spatial Block CV по H3 Res 6) без утечек.
-- Сравнение 5 алгоритмов: Ridge, RandomForest, CatBoost_Tabular, LightGBM_Spatial_H3_OSM, CatBoost_Spatial_H3_OSM.
+- Сравнение Ridge, RandomForest, LightGBM и трёх вариантов CatBoost.
 - Bootstrap 95% CI, Slice-based Error Analysis и TreeSHAP интерпретируемость.
 """
 
@@ -39,6 +39,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from ml_service.price_features import (
+    CITY_OUTLIER_BOUNDS, LOG_PPM, housing_grade, load_spatial_engine, location_features, price_rub,
+)
 from parser.schema import describes_fractional_sale, describes_room_sale
 from pipeline.feature_engineering.nlp_extractor import DOMAIN_PATTERNS
 
@@ -55,34 +58,6 @@ CITY_DISPLAY_NAMES_RU: Dict[str, str] = {
     "moscow": "Москва",
     "spb": "Санкт-Петербург",
     "saratov": "Саратов",
-}
-
-# Регионально-адаптивные границы фильтрации выбросов (определены по 1%–99% квантилям регионов)
-CITY_OUTLIER_BOUNDS: Dict[str, Dict[str, float]] = {
-    "moscow": {
-        "min_price": 2_000_000.0,
-        "max_price": 300_000_000.0,
-        "min_area": 15.0,
-        "max_area": 350.0,
-        "min_ppm2": 80_000.0,
-        "max_ppm2": 2_500_000.0,
-    },
-    "spb": {
-        "min_price": 1_000_000.0,
-        "max_price": 200_000_000.0,
-        "min_area": 14.0,
-        "max_area": 350.0,
-        "min_ppm2": 45_000.0,
-        "max_ppm2": 1_500_000.0,
-    },
-    "saratov": {
-        "min_price": 400_000.0,
-        "max_price": 60_000_000.0,
-        "min_area": 14.0,
-        "max_area": 300.0,
-        "min_ppm2": 20_000.0,
-        "max_ppm2": 600_000.0,
-    },
 }
 
 # Базовые табличные числовые признаки
@@ -493,9 +468,9 @@ def _infer_feature_category(feat_name: str) -> str:
         return "NLP"
     if low.startswith("h3_") or "urban_quality" in low:
         return "H3"
-    if low == "dist_center_km":
+    if low in ("dist_center_km", "latitude", "longitude"):
         return "Geo"
-    if low.startswith("dist_") or low.startswith("count_"):
+    if low.startswith(("dist_", "count_", "osm_")):
         return "OSM"
     return "Tab"
 
@@ -514,8 +489,69 @@ def _prepare_lgbm_frames(
             tr_vals = x_tr[col].astype(str)
             cats = pd.Index(sorted(tr_vals.unique()))
             x_tr[col] = pd.Categorical(tr_vals, categories=cats)
-            x_val[col] = pd.Categorical(x_val[col].astype(str), categories=cats)
+            values = x_val[col].astype(str)
+            x_val[col] = pd.Categorical(values.where(values.isin(cats)), categories=cats)
     return x_tr, x_val
+
+
+LOSS_WEIGHTS = {"RMSE": 0.5, "MAE": 0.5}
+
+
+def quick_features(columns) -> list[str]:
+    fields = ["rooms", "area_total", "latitude", "longitude", "dist_center_km", *GEO_SPATIAL_FEATURES]
+    return [c for c in fields if c in columns] + [c for c in columns if c.startswith("osm_")]
+
+
+def fit_quick_model(frame: pd.DataFrame) -> cb.CatBoostRegressor:
+    model = cb.CatBoostRegressor(
+        iterations=750, learning_rate=0.07, depth=7, loss_function="MAE",
+        thread_count=3, verbose=False, random_seed=42, allow_writing_files=False,
+    )
+    model.fit(frame[quick_features(frame.columns)], np.log(frame["price"] / frame["area_total"]))
+    return model
+
+
+def summarize_folds(metrics, label):
+    return {
+        "MAE_mean": round(float(np.mean([m["MAE"] for m in metrics])), 2),
+        "RMSE_mean": round(float(np.mean([m["RMSE"] for m in metrics])), 2),
+        "MAPE_mean_pct": round(float(np.mean([m["MAPE_pct"] for m in metrics])), 2),
+        "R2_mean": round(float(np.mean([m["R2"] for m in metrics])), 4),
+        "features_label": label,
+    }
+
+
+def train_quick_model(df, city, folds, output_dir, n_bootstrap):
+    fields = quick_features(df.columns)
+    sample = df[fields + ["price"]]
+    minimum = CITY_OUTLIER_BOUNDS[city]["min_price"]
+    predictions = np.full(len(df), np.nan)
+    results = []
+    for train_idx, val_idx in folds:
+        train, val, _ = impute_fold_without_leakage(sample.iloc[train_idx], sample.iloc[val_idx], fields)
+        model = fit_quick_model(train)
+        predictions[val_idx] = price_rub(
+            model.predict(val[fields]), val["area_total"].to_numpy(), minimum, LOG_PPM
+        )
+        results.append(calculate_metrics(val["price"].to_numpy(), predictions[val_idx]))
+    summary = summarize_folds(results, "Быстрая оценка по координатам, площади и комнатам")
+    summary.update(bootstrap_metric_ci(df["price"].to_numpy(), predictions, n_bootstrap))
+    full, _, _ = impute_fold_without_leakage(sample, sample.iloc[:1], fields)
+    fit_quick_model(full).save_model(str(output_dir / f"catboost_quick_{city}.cbm"))
+    return summary
+
+
+def fit_price_model(features: pd.DataFrame, price: pd.Series) -> cb.CatBoost:
+    target = np.log(price / features["area_total"])
+    models = []
+    for loss in LOSS_WEIGHTS:
+        model = cb.CatBoostRegressor(
+            iterations=900, learning_rate=0.065, depth=7, loss_function=loss,
+            thread_count=4, verbose=False, random_seed=42, allow_writing_files=False,
+        )
+        model.fit(features, target)
+        models.append(model)
+    return cb.sum_models(models, weights=list(LOSS_WEIGHTS.values()))
 
 
 def train_and_evaluate_city(
@@ -526,12 +562,13 @@ def train_and_evaluate_city(
     n_bootstrap: int = 300,
 ) -> Dict[str, Any]:
     """
-    Обучает и сравнивает 5 моделей для одного города на Spatial Block CV:
+    Обучает и сравнивает 6 моделей для одного города на Spatial Block CV:
     1. Ridge_Baseline_Tabular
     2. RandomForest_Tabular
     3. CatBoost_Tabular
     4. LightGBM_Spatial_H3_OSM
-    5. CatBoost_Spatial_H3_OSM (полный мультимодальный вектор: Tab + H3 + OSM + NLP)
+    5. CatBoost_Quick (комнаты, площадь, местоположение)
+    6. CatBoost_Spatial_H3_OSM (ансамбль для полной карточки, H3 задаёт разбиение)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     city_key = city.strip().lower()
@@ -544,8 +581,12 @@ def train_and_evaluate_city(
     geo_features = [f for f in GEO_SPATIAL_FEATURES if f in df.columns]
     nlp_features = [f for f in NLP_REGEX_FEATURES if f in df.columns]
     h3_features = [f for f in H3_CATEGORICAL_FEATURES if f in df.columns]
-    catboost_features = tab_features + geo_features + nlp_features + h3_features
-    numerical_cols = tab_num + geo_features
+    legacy_features = tab_features + geo_features + nlp_features + h3_features
+    context = [c for c in ("latitude", "longitude", "housing_grade") if c in df]
+    context += [c for c in df if c.startswith("osm_")]
+    catboost_features = tab_features + geo_features + nlp_features + context
+    numerical_cols = tab_num + geo_features + context
+    minimum = CITY_OUTLIER_BOUNDS[city_key]["min_price"]
 
     results: Dict[str, List[Dict[str, float]]] = {
         "Ridge_Baseline_Tabular": [],
@@ -587,7 +628,7 @@ def train_and_evaluate_city(
         results["Ridge_Baseline_Tabular"].append(calculate_metrics(y_val_price, pred_ridge))
 
         # 2. Random Forest (Tabular)
-        rf = RandomForestRegressor(n_estimators=80, max_depth=14, n_jobs=-1, random_state=42)
+        rf = RandomForestRegressor(n_estimators=80, max_depth=14, n_jobs=4, random_state=42)
         rf.fit(train_df[tab_features], y_train_log)
         smear_rf = duan_smearing_factor(y_train_log, rf.predict(train_df[tab_features]))
         pred_rf = np.exp(np.clip(rf.predict(val_df[tab_features]), 10.0, 22.0)) * smear_rf
@@ -599,7 +640,8 @@ def train_and_evaluate_city(
             learning_rate=0.06,
             depth=6,
             loss_function="MAE",
-            thread_count=-1,
+            allow_writing_files=False,
+            thread_count=4,
             verbose=False,
             random_seed=42,
         )
@@ -608,7 +650,7 @@ def train_and_evaluate_city(
         results["CatBoost_Tabular"].append(calculate_metrics(y_val_price, pred_cb_tab))
 
         # 4. LightGBM (Tabular + H3 + OSM + NLP)
-        x_tr_lgb, x_val_lgb = _prepare_lgbm_frames(train_df, val_df, catboost_features, h3_features)
+        x_tr_lgb, x_val_lgb = _prepare_lgbm_frames(train_df, val_df, legacy_features, h3_features)
         lgbm = lgb.LGBMRegressor(
             n_estimators=700,
             learning_rate=0.05,
@@ -619,7 +661,7 @@ def train_and_evaluate_city(
             subsample_freq=1,
             colsample_bytree=0.8,
             random_state=42,
-            n_jobs=-1,
+            n_jobs=4,
             verbose=-1,
         )
         lgbm.fit(
@@ -632,29 +674,16 @@ def train_and_evaluate_city(
         oof_preds_lgb[val_idx] = pred_lgb
         results["LightGBM_Spatial_H3_OSM"].append(calculate_metrics(y_val_price, pred_lgb))
 
-        # 5. CatBoost Spatial + H3 + OSM + NLP
-        cb_spatial = cb.CatBoostRegressor(
-            iterations=700,
-            learning_rate=0.05,
-            depth=7,
-            cat_features=h3_features,
-            loss_function="MAE",
-            thread_count=-1,
-            verbose=False,
-            random_seed=42,
+        cb_spatial = fit_price_model(train_df[catboost_features], train_df["price"])
+        pred_cb_spatial = price_rub(
+            cb_spatial.predict(val_df[catboost_features]), val_df["area_total"].to_numpy(), minimum, LOG_PPM
         )
-        cb_spatial.fit(
-            train_df[catboost_features],
-            y_train_price,
-            eval_set=(val_df[catboost_features], y_val_price),
-        )
-        pred_cb_spatial = np.maximum(100_000.0, cb_spatial.predict(val_df[catboost_features]))
         oof_preds_cb[val_idx] = pred_cb_spatial
         oof_mask[val_idx] = True
         results["CatBoost_Spatial_H3_OSM"].append(calculate_metrics(y_val_price, pred_cb_spatial))
 
         logger.info(
-            "[%s] Фолд %d/%d | CB_Tab MAPE=%.2f%% | LGBM MAPE=%.2f%% | CB_Spatial+H3+NLP MAPE=%.2f%%",
+            "[%s] Фолд %d/%d | CB_Tab MAPE=%.2f%% | LGBM MAPE=%.2f%% | CB_Ensemble MAPE=%.2f%%",
             city_key,
             fold_idx + 1,
             len(folds),
@@ -669,18 +698,10 @@ def train_and_evaluate_city(
         "RandomForest_Tabular": "Табличные + радиус от центра",
         "CatBoost_Tabular": "Только табличные характеристики",
         "LightGBM_Spatial_H3_OSM": "Tab + H3 + OSM + NLP (LightGBM)",
-        "CatBoost_Spatial_H3_OSM": "Tab + H3 (res 8, 9) + OSM + NLP (ВКР)",
+        "CatBoost_Spatial_H3_OSM": "Цена за м², координаты, класс жилья, OSM и NLP",
     }
 
-    summary: Dict[str, Dict[str, Any]] = {}
-    for model_name, metrics_list in results.items():
-        summary[model_name] = {
-            "MAE_mean": round(float(np.mean([m["MAE"] for m in metrics_list])), 2),
-            "RMSE_mean": round(float(np.mean([m["RMSE"] for m in metrics_list])), 2),
-            "MAPE_mean_pct": round(float(np.mean([m["MAPE_pct"] for m in metrics_list])), 2),
-            "R2_mean": round(float(np.mean([m["R2"] for m in metrics_list])), 4),
-            "features_label": feature_labels.get(model_name, ""),
-        }
+    summary = {k: summarize_folds(v, feature_labels[k]) for k, v in results.items()}
 
     # Bootstrap 95% CI и Slice Error Analysis на OOF-предсказаниях
     y_eval = df.loc[oof_mask, "price"].values
@@ -692,20 +713,14 @@ def train_and_evaluate_city(
     summary["LightGBM_Spatial_H3_OSM"].update(bootstrap_metric_ci(y_eval, oof_lgb_eval, n_bootstrap=n_bootstrap))
     slice_analysis = compute_slice_error_analysis(df_eval, y_eval, oof_cb_eval)
 
+    primary = summary.pop("CatBoost_Spatial_H3_OSM")
+    summary["CatBoost_Quick"] = train_quick_model(df, city_key, folds, output_dir, n_bootstrap)
+    summary["CatBoost_Spatial_H3_OSM"] = primary
+
     # Обучение финальной модели CatBoost на полном датасете города (включая закрытые сделки)
     logger.info("[%s] Обучение финальной модели CatBoost на %d объектах...", city_key, len(df))
     df_full, _, full_medians = impute_fold_without_leakage(df, df.iloc[:1], numerical_cols)
-    final_model = cb.CatBoostRegressor(
-        iterations=900,
-        learning_rate=0.04,
-        depth=7,
-        cat_features=h3_features,
-        loss_function="MAE",
-        thread_count=-1,
-        verbose=False,
-        random_seed=42,
-    )
-    final_model.fit(df_full[catboost_features], df_full["price"])
+    final_model = fit_price_model(df_full[catboost_features], df_full["price"])
 
     model_path = output_dir / f"catboost_spatial_{city_key}.cbm"
     final_model.save_model(str(model_path))
@@ -734,12 +749,14 @@ def train_and_evaluate_city(
     metadata: Dict[str, Any] = {
         "trained_city": city_key,
         "city_display_name": CITY_DISPLAY_NAMES_RU.get(city_key, city_key),
-        "model_type": "CatBoost Multimodal (Spatial H3 + OSM + NLP)",
-        "validation_strategy": "Spatial Block K-Fold Cross-Validation (5 splits, H3 Res 6 blocks)",
+        "model_type": "CatBoost ensemble (log ₽/м², OSM + NLP)",
+        "target": LOG_PPM,
+        "loss_weights": LOSS_WEIGHTS,
+        "validation_strategy": f"Spatial Block K-Fold Cross-Validation ({len(folds)} splits, H3 Res 6 blocks)",
         "features": {
             "all_features": catboost_features,
-            "categorical_features": h3_features,
-            "spatial_features": geo_features,
+            "categorical_features": [],
+            "spatial_features": geo_features + [c for c in context if c != "housing_grade"],
             "nlp_features": nlp_features,
             "baseline_features": tab_features,
         },
@@ -800,11 +817,13 @@ def generate_shap_analysis(
 
     explainer = shap.TreeExplainer(model)
     shap_values = explainer.shap_values(sample_df)
+    if metadata.get("target") == LOG_PPM:
+        shap_values = shap_values * 100
 
     # 1. SHAP Summary Plot
     plt.figure(figsize=(12, 8))
     shap.summary_plot(shap_values, sample_df, show=False, max_display=15)
-    plt.title(f"TreeSHAP: Влияние характеристик на стоимость квартиры ({city_ru})", fontsize=13, pad=15)
+    plt.title(f"TreeSHAP: Вклад в логарифм цены за м² × 100 ({city_ru})", fontsize=13, pad=15)
     plt.tight_layout()
     summary_city_path = output_dir / f"shap_summary_plot_{city_key}.png"
     plt.savefig(summary_city_path, dpi=220)
@@ -815,7 +834,7 @@ def generate_shap_analysis(
     # 2. SHAP Bar Plot
     plt.figure(figsize=(10, 6))
     shap.summary_plot(shap_values, sample_df, plot_type="bar", show=False, max_display=15)
-    plt.title(f"Рейтинг важности признаков ({city_ru}, Mean |SHAP value|)", fontsize=13, pad=15)
+    plt.title(f"Рейтинг важности признаков ({city_ru}, средний |SHAP| × 100)", fontsize=13, pad=15)
     plt.tight_layout()
     bar_city_path = output_dir / f"shap_feature_importance_bar_{city_key}.png"
     plt.savefig(bar_city_path, dpi=220)
@@ -855,7 +874,10 @@ def detect_investment_anomalies(
         if col in work_df.columns:
             work_df[col] = work_df[col].fillna("missing").astype(str)
 
-    preds = np.maximum(bounds["min_price"], model.predict(work_df[features]))
+    preds = price_rub(
+        model.predict(work_df[features]), work_df["area_total"].to_numpy(),
+        bounds["min_price"], metadata.get("target", "price"),
+    )
     work_df["predicted_price"] = np.round(preds, 0)
     work_df["undervalued_rub"] = np.round(work_df["predicted_price"] - work_df["price"], 0)
     work_df["undervalued_pct"] = np.round(
@@ -994,6 +1016,11 @@ def run_training_pipeline(
             raise FileNotFoundError(f"Датасет не найден для города '{c_key}': {csv_path}")
 
         df = load_and_preprocess_dataset(csv_path, city=c_key)
+        if "housing_class" in df:
+            df["housing_grade"] = df["housing_class"].map(housing_grade)
+        if {"latitude", "longitude"}.issubset(df):
+            engine = load_spatial_engine(base_data_dir.parent / "geo_osm", c_key)
+            df = df.join(location_features(df, engine))
         meta = train_and_evaluate_city(
             df=df,
             city=c_key,

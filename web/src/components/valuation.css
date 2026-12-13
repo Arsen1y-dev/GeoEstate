@@ -1,0 +1,241 @@
+.valuation-grid {
+  display: grid;
+  grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr);
+  align-items: start;
+  gap: 1.5rem;
+  --pad: clamp(1.25rem, 2.2vw, 1.875rem);
+}
+.panel, .estimate-history {
+  background: var(--surface);
+  color: inherit;
+  border-radius: 1.625rem;
+  box-shadow: var(--shadow);
+}
+.valuation-grid h2, .estimate-history h2 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  line-height: 1.25;
+}
+.history-button, .link-action, .estimate-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  font-size: .875rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.history-button {
+  padding: .65rem 1rem;
+  background: var(--surface);
+  border-radius: 2rem;
+  box-shadow: var(--shadow);
+}
+.history-button:hover, .link-action { color: var(--action); }
+.link-action { min-height: 2rem; margin-block: -.25rem; }
+.link-action:hover { text-decoration: underline; }
+.estimate-history {
+  width: min(30rem, 94vw);
+  max-height: 75dvh;
+  padding: 1.5rem;
+  margin: auto;
+  box-shadow: 0 20px 70px #0002;
+}
+.estimate-history::backdrop { background: #10172566; }
+.history-entry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  padding-block: .875rem;
+  width: 100%;
+  gap: .5rem;
+}
+.history-entry small { color: var(--secondary); }
+.history-entry:hover { color: var(--action); }
+.calc-form {
+  display: grid;
+  gap: 1.45rem;
+  padding: var(--pad);
+  font-size: .925rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.calc-form :is(legend, label, summary) { font-weight: 550; }
+.calc-field, .area-field, .room-control {
+  width: 100%;
+  background: var(--field);
+  border-radius: .875rem;
+  height: 2.875rem;
+  font-weight: 450;
+  font-size: 1rem;
+}
+.calc-field, .area-field input { font-variant-numeric: tabular-nums; min-width: 0; }
+.calc-form input[type=number] { appearance: textfield; }
+.calc-form input::-webkit-inner-spin-button { appearance: none; }
+.room-control {
+  display: grid;
+  grid-template-columns: 1.55fr repeat(4, 1fr) 1.15fr;
+  padding: .25rem;
+  font-weight: 550;
+  font-size: .9375rem;
+}
+.room-choice, .room-more { border-radius: .675rem; }
+.room-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  gap: .15rem;
+}
+.room-more:focus-within, .area-field:focus-within { outline: 2px solid var(--action); }
+.area-field {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  height: 2.35rem;
+  width: 6.5rem;
+  padding-inline: .75rem;
+  font-weight: 600;
+}
+.area-field input { background: none; text-align: right; outline: none; width: 100%; }
+.area-field span { color: var(--secondary); font-weight: 450; }
+.area-slider {
+  appearance: none;
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  height: 2.25rem;
+  margin-top: .3rem;
+  background: linear-gradient(to right, #007aff var(--fill), var(--line) var(--fill)) center / 100% .32rem no-repeat;
+}
+.area-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 5px #0003, 0 3px 10px #0001;
+}
+.area-slider::-moz-range-thumb {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: white;
+  border: none;
+  box-shadow: 0 1px 5px #0003, 0 3px 10px #0001;
+}
+.floor-fields { display: grid; grid-template-columns: .7fr 1fr 1fr; gap: .875rem; }
+.floor-fields label { min-width: 0; font-size: .875rem; display: flex; flex-direction: column; justify-content: space-between; }
+.calc-form details { padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.calc-form details :is(input:not([type=checkbox]), select, textarea) { min-height: 2.6rem; font-size: .9rem; }
+.calc-form details button { min-height: 2rem; font-size: .8rem; }
+.estimate-button {
+  width: 100%;
+  background: #0071eb;
+  border-radius: 2rem;
+  padding: .9rem;
+  color: white;
+  font-size: 1rem;
+  gap: .65rem;
+  font-weight: 600;
+}
+.estimate-button:disabled { opacity: .7; }
+.estimate-button:hover { background: #0067d8; }
+.calc-results {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+  scroll-margin-top: 8rem;
+  container-type: inline-size;
+}
+.price-scene[data-city="spb"] { --residence: url('/residence-spb.webp'); }
+.price-scene[data-city="saratov"] { --residence: url('/residence-saratov.webp'); }
+.price-scene {
+  --residence: url('/residence.webp');
+  --sky: #e6f1ff;
+  background: linear-gradient(90deg, var(--sky) 0%, var(--sky) 38%, transparent 78%),
+    var(--residence) right var(--photo-top, 0%) / 65% auto no-repeat, var(--sky);
+  padding: var(--pad);
+  min-height: 15rem;
+  color: #101d32;
+  font-variant-numeric: tabular-nums;
+}
+.price-scene[data-city="moscow"] { --photo-top: 14%; }
+.dark .price-scene { --sky: #162d4d; color: #f0f6ff; background-blend-mode: normal, luminosity, normal; }
+.price-scene h2 { font-size: 1rem; letter-spacing: -.01em; font-weight: 550; }
+.price-value {
+  margin: .55rem 0 .25rem;
+  font-size: clamp(1.65rem, 7.3cqw, 3.125rem);
+  font-weight: 700;
+  letter-spacing: -.045em;
+  line-height: 1.1;
+}
+.unit-value { font-size: 1.05rem; font-weight: 500; }
+.price-range { margin-top: 2rem; }
+.price-range p { font-size: .875rem; margin-bottom: .15rem; }
+.price-range strong { font-size: clamp(.85rem, 2.7cqw, 1.125rem); font-weight: 600; letter-spacing: -.025em; }
+.estimate-prompt { margin-top: 1.5rem; width: 55%; font-size: 1.125rem; font-weight: 500; }
+.neighborhood { display: flex; padding: 1.3rem 0; }
+.neighborhood > div {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: center;
+  column-gap: .85rem;
+  flex: 1;
+}
+.neighborhood > div + div { border-left: 1px solid var(--line); }
+.neighborhood svg { grid-row: span 2; width: 1.5rem; }
+.neighborhood dt { font-size: .8125rem; color: var(--secondary); }
+.neighborhood dd { font-weight: 650; letter-spacing: -.02em; font-size: 1.0625rem; }
+.neighborhood dd span { font-size: .875rem; color: var(--secondary); font-weight: 450; }
+.comparison { padding: 1rem var(--pad); font-size: .95rem; }
+.factors, .waiting-factors { padding: 1.5rem var(--pad); display: grid; gap: 1.125rem; }
+.waiting-factors { color: var(--secondary); gap: .5rem; font-size: .9rem; }
+.factor { font-size: .9rem; font-weight: 500; }
+.factor strong { display: flex; align-items: center; gap: .2rem; white-space: nowrap; font-weight: 600; }
+.positive { color: #008554; }
+.negative { color: #cb2b46; }
+.dark .positive { color: #48de9c; }
+.dark .negative { color: #ff8296; }
+.factor-track { margin-top: .45rem; height: .375rem; background: var(--field); border-radius: 1rem; }
+.factor-track > div { height: 100%; border-radius: inherit; }
+@container (max-width: 540px) {
+  .price-scene {
+    background-size: 100% 100%, auto 100%;
+    background-position: center, right center;
+    background-image: linear-gradient(90deg, var(--sky) 6%, var(--sky) 52%, transparent 98%), var(--residence);
+    min-height: 13rem;
+  }
+  .price-range strong { display: block; width: 78%; }
+  .neighborhood > div { display: flex; flex-direction: column; }
+  .neighborhood dt { font-size: .75rem; margin-top: .375rem; }
+  .neighborhood dd, .neighborhood dd span { font-size: .875rem; }
+  .factors h2 { font-size: 1.05rem; }
+  .factor { font-size: .8125rem; }
+  .factor strong svg { display: none; }
+}
+@media (max-width: 899px) {
+  .valuation-grid { grid-template-columns: 1fr; gap: 1rem; --pad: 1.25rem; }
+  .calc-form { gap: 1.15rem; }
+  .calc-results { gap: 1rem; }
+  .panel { border-radius: 1.375rem; }
+}
+@media (max-width: 639px) {
+  .floor-fields { gap: .5rem; grid-template-columns: .65fr 1fr 1fr; }
+  .floor-fields label { font-size: .75rem; }
+  .history-button, .link-action { font-size: .8125rem; }
+  .history-button { padding-inline: .7rem; }
+  .calc-form { font-size: .875rem; }
+  .calc-form details :is(select, textarea) { font-size: 1rem; }
+}
+@media (max-width: 390px) {
+  .valuation-grid { --pad: 1rem; }
+  .history-button { gap: .25rem; padding-inline: .5rem; }
+  main h1 { font-size: 1.5rem; }
+  .room-control { font-size: .8125rem; }
+}

@@ -1,7 +1,12 @@
 {
   "trained_city": "spb",
   "city_display_name": "Санкт-Петербург",
-  "model_type": "CatBoost Multimodal (Spatial H3 + OSM + NLP)",
+  "model_type": "CatBoost ensemble (log ₽/м², OSM + NLP)",
+  "target": "log_price_per_m2",
+  "loss_weights": {
+    "RMSE": 0.5,
+    "MAE": 0.5
+  },
   "validation_strategy": "Spatial Block K-Fold Cross-Validation (5 splits, H3 Res 6 blocks)",
   "features": {
     "all_features": [
@@ -66,13 +71,31 @@
       "nlp_deal_free_sale",
       "nlp_deal_mortgage_ready",
       "nlp_deal_single_owner",
-      "h3_res8",
-      "h3_res9"
+      "latitude",
+      "longitude",
+      "housing_grade",
+      "osm_metro_count_350m",
+      "osm_metro_count_2500m",
+      "osm_metro_count_5000m",
+      "osm_metro_fifth_m",
+      "osm_schools_count_350m",
+      "osm_schools_count_2500m",
+      "osm_schools_count_5000m",
+      "osm_schools_fifth_m",
+      "osm_parks_count_350m",
+      "osm_parks_count_2500m",
+      "osm_parks_count_5000m",
+      "osm_parks_fifth_m",
+      "osm_malls_count_350m",
+      "osm_malls_count_2500m",
+      "osm_malls_count_5000m",
+      "osm_malls_fifth_m",
+      "osm_healthcare_count_350m",
+      "osm_healthcare_count_2500m",
+      "osm_healthcare_count_5000m",
+      "osm_healthcare_fifth_m"
     ],
-    "categorical_features": [
-      "h3_res8",
-      "h3_res9"
-    ],
+    "categorical_features": [],
     "spatial_features": [
       "dist_metro_m",
       "count_metro_1000m",
@@ -84,7 +107,29 @@
       "count_malls_1000m",
       "dist_healthcare_m",
       "count_healthcare_1000m",
-      "urban_quality_index"
+      "urban_quality_index",
+      "latitude",
+      "longitude",
+      "osm_metro_count_350m",
+      "osm_metro_count_2500m",
+      "osm_metro_count_5000m",
+      "osm_metro_fifth_m",
+      "osm_schools_count_350m",
+      "osm_schools_count_2500m",
+      "osm_schools_count_5000m",
+      "osm_schools_fifth_m",
+      "osm_parks_count_350m",
+      "osm_parks_count_2500m",
+      "osm_parks_count_5000m",
+      "osm_parks_fifth_m",
+      "osm_malls_count_350m",
+      "osm_malls_count_2500m",
+      "osm_malls_count_5000m",
+      "osm_malls_fifth_m",
+      "osm_healthcare_count_350m",
+      "osm_healthcare_count_2500m",
+      "osm_healthcare_count_5000m",
+      "osm_healthcare_fifth_m"
     ],
     "nlp_features": [
       "nlp_view_panoramic",
@@ -141,10 +186,10 @@
       "deal_direct"
     ]
   },
-  "features_count": 63,
+  "features_count": 84,
   "imputation_medians": {
     "rooms": 1.0,
-    "area_total": 44.2,
+    "area_total": 44.3,
     "area_living": 21.3,
     "area_kitchen": 14.7,
     "floor": 5.0,
@@ -152,298 +197,351 @@
     "ceiling_height": 2.74,
     "building_year": 2027.0,
     "building_age": 0.0,
-    "floor_relative": 0.5556,
+    "floor_relative": 0.5652,
     "is_first_floor": 0.0,
     "is_last_floor": 0.0,
-    "dist_center_km": 12.68,
-    "dist_metro_m": 2549.8983,
+    "dist_center_km": 12.66,
+    "dist_metro_m": 2486.7876,
     "count_metro_1000m": 0.0,
-    "dist_schools_m": 457.7591,
+    "dist_schools_m": 447.6013,
     "count_schools_1000m": 4.0,
-    "dist_parks_m": 574.5387,
+    "dist_parks_m": 582.9871,
     "count_parks_1000m": 2.0,
-    "dist_malls_m": 243.237,
+    "dist_malls_m": 238.5734,
     "count_malls_1000m": 12.0,
-    "dist_healthcare_m": 392.2812,
+    "dist_healthcare_m": 380.0288,
     "count_healthcare_1000m": 6.0,
-    "urban_quality_index": 48.92
+    "urban_quality_index": 49.13,
+    "latitude": 59.9357,
+    "longitude": 30.3405,
+    "housing_grade": 2.0,
+    "osm_metro_count_350m": 0.0,
+    "osm_metro_count_2500m": 1.0,
+    "osm_metro_count_5000m": 3.0,
+    "osm_metro_fifth_m": 5751.8162,
+    "osm_schools_count_350m": 0.0,
+    "osm_schools_count_2500m": 18.0,
+    "osm_schools_count_5000m": 70.0,
+    "osm_schools_fifth_m": 1083.0909,
+    "osm_parks_count_350m": 0.0,
+    "osm_parks_count_2500m": 18.0,
+    "osm_parks_count_5000m": 59.0,
+    "osm_parks_fifth_m": 1452.4215,
+    "osm_malls_count_350m": 1.0,
+    "osm_malls_count_2500m": 67.0,
+    "osm_malls_count_5000m": 226.0,
+    "osm_malls_fifth_m": 598.3518,
+    "osm_healthcare_count_350m": 0.0,
+    "osm_healthcare_count_2500m": 31.0,
+    "osm_healthcare_count_5000m": 102.0,
+    "osm_healthcare_fifth_m": 860.5963
   },
   "spatial_cross_validation_results": {
     "Ridge_Baseline_Tabular": {
-      "MAE_mean": 6094434.05,
-      "RMSE_mean": 27434491.73,
-      "MAPE_mean_pct": 34.54,
-      "R2_mean": -2.5042,
+      "MAE_mean": 6913911.9,
+      "RMSE_mean": 27609199.77,
+      "MAPE_mean_pct": 37.61,
+      "R2_mean": -1.8609,
       "features_label": "Табличные (линейная база)"
     },
     "RandomForest_Tabular": {
-      "MAE_mean": 3691437.35,
-      "RMSE_mean": 8687461.24,
-      "MAPE_mean_pct": 20.46,
-      "R2_mean": 0.6764,
+      "MAE_mean": 3722284.42,
+      "RMSE_mean": 7815663.16,
+      "MAPE_mean_pct": 20.56,
+      "R2_mean": 0.7498,
       "features_label": "Табличные + радиус от центра"
     },
     "CatBoost_Tabular": {
-      "MAE_mean": 3496580.74,
-      "RMSE_mean": 8164572.93,
-      "MAPE_mean_pct": 20.04,
-      "R2_mean": 0.7301,
+      "MAE_mean": 3428899.81,
+      "RMSE_mean": 7661751.89,
+      "MAPE_mean_pct": 19.48,
+      "R2_mean": 0.7561,
       "features_label": "Только табличные характеристики"
     },
     "LightGBM_Spatial_H3_OSM": {
-      "MAE_mean": 4289508.33,
-      "RMSE_mean": 9389861.41,
-      "MAPE_mean_pct": 22.18,
-      "R2_mean": 0.6497,
+      "MAE_mean": 4633493.19,
+      "RMSE_mean": 9167262.05,
+      "MAPE_mean_pct": 23.23,
+      "R2_mean": 0.6763,
       "features_label": "Tab + H3 + OSM + NLP (LightGBM)",
       "MAPE_ci95": [
-        21.98,
-        22.33
+        23.55,
+        23.86
       ],
       "MAE_ci95": [
-        4332573.17,
-        4524353.76
+        4665862.16,
+        4855038.31
+      ]
+    },
+    "CatBoost_Quick": {
+      "MAE_mean": 4507995.99,
+      "RMSE_mean": 9451635.08,
+      "MAPE_mean_pct": 21.03,
+      "R2_mean": 0.6563,
+      "features_label": "Быстрая оценка по координатам, площади и комнатам",
+      "MAPE_ci95": [
+        21.0,
+        21.34
+      ],
+      "MAE_ci95": [
+        4493193.63,
+        4695243.58
       ]
     },
     "CatBoost_Spatial_H3_OSM": {
-      "MAE_mean": 3630081.89,
-      "RMSE_mean": 8212848.07,
-      "MAPE_mean_pct": 19.9,
-      "R2_mean": 0.7279,
-      "features_label": "Tab + H3 (res 8, 9) + OSM + NLP (ВКР)",
+      "MAE_mean": 2993001.97,
+      "RMSE_mean": 6902523.44,
+      "MAPE_mean_pct": 14.77,
+      "R2_mean": 0.8233,
+      "features_label": "Цена за м², координаты, класс жилья, OSM и NLP",
       "MAPE_ci95": [
-        19.83,
-        20.18
+        14.11,
+        14.37
       ],
       "MAE_ci95": [
-        3680259.83,
-        3847110.94
+        2864613.28,
+        3013487.8
       ]
     }
   },
   "metrics": {
     "Ridge_Baseline_Tabular": {
-      "MAE_mean": 6094434.05,
-      "RMSE_mean": 27434491.73,
-      "MAPE_mean_pct": 34.54,
-      "R2_mean": -2.5042,
+      "MAE_mean": 6913911.9,
+      "RMSE_mean": 27609199.77,
+      "MAPE_mean_pct": 37.61,
+      "R2_mean": -1.8609,
       "features_label": "Табличные (линейная база)"
     },
     "RandomForest_Tabular": {
-      "MAE_mean": 3691437.35,
-      "RMSE_mean": 8687461.24,
-      "MAPE_mean_pct": 20.46,
-      "R2_mean": 0.6764,
+      "MAE_mean": 3722284.42,
+      "RMSE_mean": 7815663.16,
+      "MAPE_mean_pct": 20.56,
+      "R2_mean": 0.7498,
       "features_label": "Табличные + радиус от центра"
     },
     "CatBoost_Tabular": {
-      "MAE_mean": 3496580.74,
-      "RMSE_mean": 8164572.93,
-      "MAPE_mean_pct": 20.04,
-      "R2_mean": 0.7301,
+      "MAE_mean": 3428899.81,
+      "RMSE_mean": 7661751.89,
+      "MAPE_mean_pct": 19.48,
+      "R2_mean": 0.7561,
       "features_label": "Только табличные характеристики"
     },
     "LightGBM_Spatial_H3_OSM": {
-      "MAE_mean": 4289508.33,
-      "RMSE_mean": 9389861.41,
-      "MAPE_mean_pct": 22.18,
-      "R2_mean": 0.6497,
+      "MAE_mean": 4633493.19,
+      "RMSE_mean": 9167262.05,
+      "MAPE_mean_pct": 23.23,
+      "R2_mean": 0.6763,
       "features_label": "Tab + H3 + OSM + NLP (LightGBM)",
       "MAPE_ci95": [
-        21.98,
-        22.33
+        23.55,
+        23.86
       ],
       "MAE_ci95": [
-        4332573.17,
-        4524353.76
+        4665862.16,
+        4855038.31
+      ]
+    },
+    "CatBoost_Quick": {
+      "MAE_mean": 4507995.99,
+      "RMSE_mean": 9451635.08,
+      "MAPE_mean_pct": 21.03,
+      "R2_mean": 0.6563,
+      "features_label": "Быстрая оценка по координатам, площади и комнатам",
+      "MAPE_ci95": [
+        21.0,
+        21.34
+      ],
+      "MAE_ci95": [
+        4493193.63,
+        4695243.58
       ]
     },
     "CatBoost_Spatial_H3_OSM": {
-      "MAE_mean": 3630081.89,
-      "RMSE_mean": 8212848.07,
-      "MAPE_mean_pct": 19.9,
-      "R2_mean": 0.7279,
-      "features_label": "Tab + H3 (res 8, 9) + OSM + NLP (ВКР)",
+      "MAE_mean": 2993001.97,
+      "RMSE_mean": 6902523.44,
+      "MAPE_mean_pct": 14.77,
+      "R2_mean": 0.8233,
+      "features_label": "Цена за м², координаты, класс жилья, OSM и NLP",
       "MAPE_ci95": [
-        19.83,
-        20.18
+        14.11,
+        14.37
       ],
       "MAE_ci95": [
-        3680259.83,
-        3847110.94
+        2864613.28,
+        3013487.8
       ]
     }
   },
   "lightgbm_comparison": {
-    "MAE_mean": 4289508.33,
-    "RMSE_mean": 9389861.41,
-    "MAPE_mean_pct": 22.18,
-    "R2_mean": 0.6497,
+    "MAE_mean": 4633493.19,
+    "RMSE_mean": 9167262.05,
+    "MAPE_mean_pct": 23.23,
+    "R2_mean": 0.6763,
     "features_label": "Tab + H3 + OSM + NLP (LightGBM)",
     "MAPE_ci95": [
-      21.98,
-      22.33
+      23.55,
+      23.86
     ],
     "MAE_ci95": [
-      4332573.17,
-      4524353.76
+      4665862.16,
+      4855038.31
     ],
     "model_name": "LightGBM_Spatial_H3_OSM"
   },
   "slice_error_analysis": {
     "by_rooms": {
       "studio": {
-        "count": 6513,
-        "MAPE_pct": 19.1
+        "count": 7308,
+        "MAPE_pct": 13.58
       },
       "1": {
-        "count": 10061,
-        "MAPE_pct": 20.07
+        "count": 11814,
+        "MAPE_pct": 13.75
       },
       "2": {
-        "count": 8331,
-        "MAPE_pct": 19.81
+        "count": 9596,
+        "MAPE_pct": 13.83
       },
       "3": {
-        "count": 5012,
-        "MAPE_pct": 20.13
+        "count": 5620,
+        "MAPE_pct": 15.42
       },
       "4+": {
-        "count": 1220,
-        "MAPE_pct": 25.14
+        "count": 1429,
+        "MAPE_pct": 19.8
       }
     },
     "by_distance_belt": {
       "center": {
-        "count": 4470,
-        "MAPE_pct": 20.56
+        "count": 5778,
+        "MAPE_pct": 16.82
       },
       "middle": {
-        "count": 9947,
-        "MAPE_pct": 18.23
+        "count": 11069,
+        "MAPE_pct": 12.67
       },
       "periphery": {
-        "count": 16723,
-        "MAPE_pct": 20.92
+        "count": 18923,
+        "MAPE_pct": 14.38
       }
     },
     "by_lifecycle": {
       "active": {
-        "count": 30516,
-        "MAPE_pct": 20.0
+        "count": 35095,
+        "MAPE_pct": 14.23
       },
       "closed": {
-        "count": 624,
-        "MAPE_pct": 20.28
+        "count": 675,
+        "MAPE_pct": 14.79
       }
     }
   },
   "top_features": [
     {
-      "feature": "area_total",
-      "importance": 31.54,
+      "feature": "housing_grade",
+      "importance": 13.87,
       "category": "Tab"
     },
     {
-      "feature": "dist_center_km",
-      "importance": 8.02,
+      "feature": "osm_parks_count_5000m",
+      "importance": 12.12,
+      "category": "OSM"
+    },
+    {
+      "feature": "longitude",
+      "importance": 6.25,
       "category": "Geo"
     },
     {
-      "feature": "area_kitchen",
-      "importance": 5.79,
-      "category": "Tab"
-    },
-    {
-      "feature": "h3_res8",
-      "importance": 5.14,
-      "category": "H3"
-    },
-    {
-      "feature": "floors_total",
-      "importance": 4.19,
-      "category": "Tab"
-    },
-    {
       "feature": "building_year",
-      "importance": 3.84,
+      "importance": 6.1,
       "category": "Tab"
     },
     {
       "feature": "building_age",
-      "importance": 3.56,
+      "importance": 5.39,
       "category": "Tab"
     },
     {
-      "feature": "is_newbuilding",
-      "importance": 3.08,
+      "feature": "floors_total",
+      "importance": 4.16,
       "category": "Tab"
     },
     {
-      "feature": "count_malls_1000m",
-      "importance": 2.56,
+      "feature": "osm_parks_count_2500m",
+      "importance": 3.61,
       "category": "OSM"
     },
     {
-      "feature": "ceiling_height",
-      "importance": 2.49,
+      "feature": "is_apartments",
+      "importance": 3.42,
       "category": "Tab"
     },
     {
-      "feature": "count_parks_1000m",
-      "importance": 2.38,
+      "feature": "dist_center_km",
+      "importance": 2.87,
+      "category": "Geo"
+    },
+    {
+      "feature": "ceiling_height",
+      "importance": 2.5,
+      "category": "Tab"
+    },
+    {
+      "feature": "area_total",
+      "importance": 2.22,
+      "category": "Tab"
+    },
+    {
+      "feature": "latitude",
+      "importance": 2.18,
+      "category": "Geo"
+    },
+    {
+      "feature": "osm_schools_count_2500m",
+      "importance": 2.14,
+      "category": "OSM"
+    },
+    {
+      "feature": "osm_metro_fifth_m",
+      "importance": 1.58,
       "category": "OSM"
     },
     {
       "feature": "rooms",
-      "importance": 2.37,
+      "importance": 1.48,
       "category": "Tab"
     },
     {
-      "feature": "dist_malls_m",
-      "importance": 2.17,
+      "feature": "osm_schools_count_5000m",
+      "importance": 1.48,
       "category": "OSM"
     },
     {
       "feature": "nlp_has_terrace_penthouse",
-      "importance": 1.97,
+      "importance": 1.41,
       "category": "NLP"
     },
     {
-      "feature": "count_healthcare_1000m",
-      "importance": 1.94,
+      "feature": "dist_malls_m",
+      "importance": 1.29,
       "category": "OSM"
     },
     {
-      "feature": "dist_schools_m",
-      "importance": 1.33,
+      "feature": "osm_parks_fifth_m",
+      "importance": 1.19,
       "category": "OSM"
     },
     {
       "feature": "dist_metro_m",
-      "importance": 1.22,
+      "importance": 1.11,
       "category": "OSM"
-    },
-    {
-      "feature": "count_schools_1000m",
-      "importance": 1.21,
-      "category": "OSM"
-    },
-    {
-      "feature": "renovation_needs_repair",
-      "importance": 1.14,
-      "category": "Tab"
-    },
-    {
-      "feature": "floor_relative",
-      "importance": 1.05,
-      "category": "Tab"
     }
   ],
-  "nlp_total_importance_pct": 6.45,
-  "n_samples": 31140,
-  "n_train_samples": 31140,
-  "n_total_samples": 31140,
-  "active_count": 30516,
-  "closed_count": 624
+  "nlp_total_importance_pct": 4.21,
+  "n_samples": 35770,
+  "n_train_samples": 35770,
+  "n_total_samples": 35770,
+  "active_count": 35095,
+  "closed_count": 675
 }
