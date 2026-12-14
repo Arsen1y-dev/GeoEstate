@@ -32,6 +32,7 @@ async function fixture(page, capability, calls, configuration={}) {
     }
     if(req.method()!=='GET') return route.abort();
     if(path.endsWith('/engels-market-archive.json')) {
+      if (configuration.staticArchive === 'published') return route.continue();
       if (configuration.staticArchive === 'html') return route.fulfill({contentType:'text/html',body:'<p>Not found</p>'});
       if (configuration.staticArchive) return route.fulfill({json:configuration.staticArchive});
       return route.fulfill({status:404});
@@ -193,6 +194,27 @@ async function checkBaseMap(page) {
       assert.deepEqual(unrelated.errors,[]);
     } finally { await unrelated.page.context().close(); }
     for (const [width,height] of [[320,568],[390,844],[1512,980]]) {
+      const release = await setup(browser,{width,height},null,{staticArchive:'published'});
+      let resume;
+      const gate = new Promise(resolve => { resume=resolve; });
+      try {
+        const {page,calls,errors}=release;
+        await page.route(/\/EngelsOverview[^/]*\.(js|tsx)/,async route=>{ await gate; await route.continue(); });
+        await page.goto(new URL('?section=assessment&city=engels',base).href,{waitUntil:'domcontentloaded'});
+        await page.locator('.skeleton-screen').waitFor();
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        resume();
+        const table=page.getByRole('table',{name:'Цены из архива по комнатности'});
+        await table.waitFor();
+        assert.equal(await table.getByRole('row').count(),6);
+        assert.match(await table.getByRole('row').filter({hasText:'Студии'}).innerText(),/34\s+130\s?400/);
+        assert.match(await table.getByRole('row').filter({hasText:'2 комнаты'}).innerText(),/401\s+102\s?200/);
+        assert(await noForecast(page).evaluate(el=>el.getBoundingClientRect().height>10));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        assert(!calls.some(q=>q.city || q.path.includes('/locations/')));
+        noWrites(calls); assert.deepEqual(errors,[]);
+        console.log(`PASS ${engine} ${width}px: published room medians, no overflow during lazy load or settled assessment`);
+      } finally { resume(); await release.page.context().close(); }
       const fixturePage=await setup(browser,{width,height},allowed);
       const {page,calls,errors}=fixturePage;
       try {
@@ -277,6 +299,7 @@ async function checkBaseMap(page) {
         assert.equal(new URL(page.url()).searchParams.get('section'),'assessment');
         assert.equal(await page.locator('#calc-area:visible').count(),0);
         await page.getByText(/Медиана в архиве:/).waitFor();
+        assert.equal(await page.locator('.engels-rooms').count(),0);
         assert(!calls.slice(switchMarker).some(q=>q.city || q.path.includes('/locations/')));
         await page.goBack();
         await page.waitForFunction(()=>document.querySelector('#calc-area')?.value==='59' && document.querySelector('#city-selector').value==='saratov');

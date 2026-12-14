@@ -27,8 +27,8 @@ const AboutThesis = lazy(() =>
 );
 
 const TabSkeleton: React.FC = () => (
-  <div className="workspace-width screen skeleton-screen space-y-6" role="status" aria-label="Открываем раздел">
-    <div className="h-9 w-80 max-w-full bg-slate-200 dark:bg-slate-800 rounded-xl" />
+  <div className="workspace-width screen skeleton-screen grid-cols-1 space-y-6" role="status" aria-label="Открываем раздел">
+    <div className="h-9 w-full max-w-xs bg-slate-200 dark:bg-slate-800 rounded-xl" />
     <div className="h-4 w-2/3 bg-slate-200 dark:bg-slate-800 rounded-lg" />
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-2">
       <div className="lg:col-span-5 h-[520px] bg-slate-200/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl" />

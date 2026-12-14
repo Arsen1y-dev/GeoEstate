@@ -85,6 +85,31 @@ export function parseEngelsArchive(value: unknown): EngelsArchive | undefined {
   return results[90]?.cities[0].price_observations ? results as EngelsArchive : undefined;
 }
 
+const roomTypes = ['0', '1', '2', '3', '4+'] as const;
+type RoomGroup = { rooms: typeof roomTypes[number]; count: number; median_ppm2: number };
+
+// This bundled breakdown belongs to one exact historical release. Hide it on
+// mixed deployments rather than combining prices, periods or sample sizes.
+export function engelsRoomGroups(value: unknown, archive?: EngelsArchive): RoomGroup[] | undefined {
+  const summary = archive?.[90].cities[0];
+  if (!summary?.available || !summary.first_day || !summary.last_day || summary.unique_offers !== summary.price_observations ||
+      !only(value, ['schema_version', 'city', 'observation_scope', 'availability_evaluated', 'period', 'price_observations', 'groups']) ||
+      value.schema_version !== 1 || value.city !== 'engels' || !isArchive(value) || value.price_observations !== summary.price_observations ||
+      !only(value.period, ['first_day', 'last_day', 'observed_days']) || value.period.first_day !== summary.first_day ||
+      value.period.last_day !== summary.last_day || value.period.observed_days !== summary.observed_days ||
+      !Array.isArray(value.groups) || value.groups.length !== roomTypes.length) return;
+  const groups: RoomGroup[] = [];
+  let total = 0;
+  for (const [index, rooms] of roomTypes.entries()) {
+    const row = value.groups[index];
+    if (!only(row, ['rooms', 'count', 'median_ppm2']) || row.rooms !== rooms ||
+        !count(row.count) || row.count < ENGELS_PUBLIC_MIN_SAMPLE || !price(row.median_ppm2)) return;
+    total += row.count;
+    groups.push({ rooms, count: row.count, median_ppm2: row.median_ppm2 });
+  }
+  return total === summary.price_observations ? groups : undefined;
+}
+
 export async function fetchEngelsArchive(signal: AbortSignal): Promise<EngelsArchive | undefined> {
   const url = new URL(`${import.meta.env.BASE_URL}engels-market-archive.json`, window.location.href);
   if (url.origin !== window.location.origin) return;

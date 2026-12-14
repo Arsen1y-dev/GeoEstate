@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEngelsArchive } from '../src/utils/engelsArchive.ts';
+import { readFileSync } from 'node:fs';
+import { engelsRoomGroups, parseEngelsArchive } from '../src/utils/engelsArchive.ts';
 import { publishedEngelsArchive } from './engels-archive.fixture.mjs';
 
 test('public archive has exactly five verified aggregate windows with dates and no live values', () => {
@@ -38,5 +39,30 @@ test('nested private fields, geographic output and thin public prices fail close
     const manifest = publishedEngelsArchive();
     change(manifest);
     assert.equal(parseEngelsArchive(manifest), undefined);
+  }
+});
+
+test('published room medians are restricted to the same city, historical period and total as the public archive', () => {
+  const rooms = JSON.parse(readFileSync(new URL('../src/data/engels-rooms-archive.json', import.meta.url), 'utf8'));
+  const archive = parseEngelsArchive(JSON.parse(readFileSync(new URL('../public/engels-market-archive.json', import.meta.url), 'utf8')));
+  assert.deepEqual(engelsRoomGroups(rooms, archive), rooms.groups);
+  assert.equal(engelsRoomGroups(rooms), undefined);
+  assert.equal(engelsRoomGroups(rooms, parseEngelsArchive(publishedEngelsArchive())), undefined);
+  for (const change of [
+    value => { value.city = 'saratov'; },
+    value => { value.availability_evaluated = true; },
+    value => { value.period.last_day = '2026-11-25'; },
+    value => { value.period.observed_days++; },
+    value => { value.groups[1].rooms = '2'; },
+    value => { value.groups[2].count++; },
+    value => { value.groups[0].count = 9; value.groups[1].count += 25; },
+    value => { value.groups[1].median_ppm2 = 0; },
+    value => { value.groups[1].address = 'private'; },
+    value => { value.period.latitude = 51.49; },
+    value => { value.offer_id = 'private'; },
+  ]) {
+    const changed = structuredClone(rooms);
+    change(changed);
+    assert.equal(engelsRoomGroups(changed, archive), undefined);
   }
 });
