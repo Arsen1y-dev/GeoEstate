@@ -1,9 +1,10 @@
 import React, { Suspense, lazy } from 'react';
 import type { MarketListingTarget, RadarOffer, ValuationPrefill } from './types';
 import { isRadarOffer, mapCoordinates, offerKey } from './utils/radar';
+import { addressMatchesMarket, cityForecastAvailable, cityMarketAvailable } from './utils/cities.mjs';
 import { fetchOfferRadar } from './api';
 import { isSameOffer, offerIdentity, type OfferTrail } from './utils/dashboardRoute';
-import { useFavoriteOffers } from './utils/favoriteOffers';
+import { useFavoriteOffers, type SavedListing } from './utils/favoriteOffers';
 import { Navbar } from './components/Navbar';
 import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
 import { GeoEstateProvider, useGeoEstate } from './context/GeoEstateContext';
@@ -51,13 +52,15 @@ function valuationFromOffer(item: RadarOffer, city: string): ValuationPrefill {
 }
 
 const DashboardShell: React.FC = () => {
-  const { state, actions } = useGeoEstate();
+  const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, prefillData, route } = state;
-  const { openInCalculator, clearPrefill, openInMap, returnToOffer, clearMapTarget, setFavoriteTrail } = actions;
+  const marketAvailable = cityMarketAvailable(selectedCity, meta.modelInfo);
+  const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
+  const { openInCalculator, clearPrefill, openInMap, returnToOffer, clearMapTarget, setFavoriteTrail, setActiveTab } = actions;
 
-  const mapIntents = React.useRef(new Map<string, { point?: [number, number]; label?: string }>());
+  const mapIntents = React.useRef(new Map<string, { city: string; point?: [number, number]; label?: string }>());
   const intentId = React.useRef(0);
-  const knownOffers = React.useRef(new Map<string, RadarOffer>());
+  const knownOffers = React.useRef(new Map<string, SavedListing>());
   const favoriteOffers = useFavoriteOffers();
   const mapTrail = activeTab === 'map' ? route.details.map : undefined;
   const assessmentTrail = activeTab === 'calculator' ? route.details.assessment : undefined;
@@ -65,19 +68,22 @@ const DashboardShell: React.FC = () => {
   const activeOfferKey = identity ? `${identity.city}:${identity.source}:${identity.offerId}` : '';
   const appliedAssessment = React.useRef<string>(null);
   const [recovered, setRecovered] = React.useState<{ key: string; offer?: RadarOffer }>();
+  const canLoadRadar = !!identity && cityForecastAvailable(identity.city, meta.modelInfo);
   const cachedOffer = identity && (knownOffers.current.get(activeOfferKey)
     ?? favoriteOffers.find(entry => isSameOffer(entry.offer, identity, selectedCity))?.offer);
-  const activeOffer = cachedOffer ?? (recovered?.key === activeOfferKey ? recovered?.offer : undefined);
+  const candidateOffer = cachedOffer ?? (recovered?.key === activeOfferKey ? recovered?.offer : undefined);
+  const activeOffer = candidateOffer && addressMatchesMarket(selectedCity, candidateOffer.address) ? candidateOffer : undefined;
   const mapOffer = mapTrail ? activeOffer : undefined;
-  const assessmentLoading = !!assessmentTrail && !activeOffer && recovered?.key !== activeOfferKey;
-  const assessmentUnavailable = !!assessmentTrail && !activeOffer && recovered?.key === activeOfferKey;
-  const mapIntent = activeTab === 'map' && route.details.mapIntent ? mapIntents.current.get(route.details.mapIntent) : undefined;
+  const assessmentLoading = !!assessmentTrail && canLoadRadar && !activeOffer && recovered?.key !== activeOfferKey;
+  const assessmentUnavailable = !!assessmentTrail && (!canLoadRadar || (!activeOffer && recovered?.key === activeOfferKey));
+  const savedIntent = activeTab === 'map' && route.details.mapIntent ? mapIntents.current.get(route.details.mapIntent) : undefined;
+  const mapIntent = savedIntent?.city === selectedCity ? savedIntent : undefined;
   const mapPoint = React.useMemo(() => mapOffer ? mapCoordinates(mapOffer, selectedCity) : mapIntent?.point,
     [mapOffer, selectedCity, mapIntent]);
   const mapListing: MarketListingTarget | undefined = mapOffer && mapPoint ? mapOffer : undefined;
 
   React.useEffect(() => {
-    if (!identity || cachedOffer || recovered?.key === activeOfferKey) return;
+    if (!identity || !canLoadRadar || cachedOffer || recovered?.key === activeOfferKey) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       controller.abort();
@@ -90,18 +96,19 @@ const DashboardShell: React.FC = () => {
       if (!controller.signal.aborted) setRecovered({ key: activeOfferKey });
     }).finally(() => window.clearTimeout(timeout));
     return () => { controller.abort(); window.clearTimeout(timeout); };
-  }, [identity, cachedOffer, recovered?.key, activeOfferKey]);
+  }, [identity, cachedOffer, recovered?.key, activeOfferKey, canLoadRadar]);
 
   // Back/Forward or a refresh keeps only the offer identity, never an address or price in the URL.
   React.useEffect(() => {
     if (!assessmentTrail) { appliedAssessment.current = null; return; }
-    if (!activeOffer || appliedAssessment.current === activeOfferKey) return;
+    if (!forecastAvailable || !isRadarOffer(activeOffer, selectedCity) || appliedAssessment.current === activeOfferKey) return;
     appliedAssessment.current = activeOfferKey;
     openInCalculator(valuationFromOffer(activeOffer, assessmentTrail.offer.city), assessmentTrail);
-  }, [assessmentTrail, activeOffer, activeOfferKey, openInCalculator]);
+  }, [assessmentTrail, activeOffer, activeOfferKey, forecastAvailable, selectedCity, openInCalculator]);
 
   function evaluateListing(item: RadarOffer, trail?: OfferTrail) {
     const city = item.city || selectedCity;
+    if (!cityForecastAvailable(city, meta.modelInfo) || !addressMatchesMarket(city, item.address)) return;
     if (trail && isSameOffer(item, trail.offer, city)) {
       const key = offerKey(item, city);
       knownOffers.current.set(key, item);
@@ -112,13 +119,13 @@ const DashboardShell: React.FC = () => {
 
   function openPointOnMap(point?: [number, number], label?: string) {
     const id = `${Date.now()}${String(++intentId.current).padStart(4, '0')}`;
-    mapIntents.current.set(id, { point, label });
+    mapIntents.current.set(id, { city: selectedCity, point, label });
     openInMap(selectedCity, { mapIntent: id });
   }
 
-  function showListingOnMap(item: RadarOffer, origin?: OfferTrail) {
+  function showListingOnMap(item: SavedListing, origin?: OfferTrail) {
     const identity = offerIdentity(item, selectedCity);
-    if (!identity || !mapCoordinates(item, identity.city)) return;
+    if (!identity || !cityMarketAvailable(identity.city, meta.modelInfo) || !addressMatchesMarket(identity.city, item.address) || !mapCoordinates(item, identity.city)) return;
     knownOffers.current.set(offerKey(item, identity.city), item);
     const trail = origin ?? { offer: identity, origin: 'favorites', scroll: window.scrollY };
     if (!origin) setFavoriteTrail(trail);
@@ -135,6 +142,10 @@ const DashboardShell: React.FC = () => {
       <Navbar />
 
       <main id="main-content" tabIndex={-1} className="app-main">
+        {!marketAvailable ? <section className="workspace-width screen" aria-labelledby="market-unavailable">
+          <h1 id="market-unavailable">Энгельс</h1>
+          <p className="market-note" role="status">{meta.capabilitiesResolved ? 'Рынок Энгельса пока не подключён к этой версии сервиса.' : 'Проверяем доступность данных по Энгельсу…'}</p>
+        </section> : <>
         <div hidden={activeTab !== 'calculator'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <ValuationCalculator
@@ -151,21 +162,28 @@ const DashboardShell: React.FC = () => {
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <H3Map
               visible={activeTab === 'map'}
+              marketLayerAvailable={selectedCity !== 'engels' || meta.modelInfo?.cities?.engels?.map_supported === true}
               initialPoint={mapPoint}
               initialListing={mapListing}
+              initialListingOrigin={mapTrail?.origin}
               initialLabel={mapIntent?.label}
               onReturnToOffer={mapTrail ? () => returnToOffer(mapTrail) : undefined}
               onDismissTarget={clearMapTarget}
-              onEvaluateListing={mapOffer && mapTrail ? () => evaluateListing(mapOffer, mapTrail) : undefined}
-              targetUnavailable={!!mapTrail && !mapPoint && (!!mapOffer || recovered?.key === activeOfferKey)}
+              onEvaluateListing={forecastAvailable && isRadarOffer(mapOffer, selectedCity) && mapTrail ? () => evaluateListing(mapOffer, mapTrail) : undefined}
+              targetUnavailable={!!mapTrail && !mapPoint && (!canLoadRadar || !!candidateOffer || recovered?.key === activeOfferKey)}
               selectedCity={selectedCity}
-              onEvaluateHexagon={(lat, lon) =>
-                openInCalculator({ city: selectedCity, latitude: lat, longitude: lon })
+              onEvaluateHexagon={forecastAvailable ? (lat, lon) =>
+                openInCalculator({ city: selectedCity, latitude: lat, longitude: lon }) : undefined
               }
             />
           </Suspense></ScreenErrorBoundary>
         </div>}
-        {(activeTab === 'anomalies' || visited.has('anomalies')) && <div hidden={activeTab !== 'anomalies'}>
+        {(!forecastAvailable && activeTab === 'anomalies') && <section className="workspace-width screen" aria-labelledby="radar-unavailable">
+          <h1 id="radar-unavailable">Радар предложений</h1>
+          <p className="market-note">Для Энгельса пока нет проверенной модели. Предложения «ниже оценки» не показываем.</p>
+          <button type="button" className="control-button mt-3" onClick={() => setActiveTab('map')}>Открыть карту рынка</button>
+        </section>}
+        {forecastAvailable && (activeTab === 'anomalies' || visited.has('anomalies')) && <div hidden={activeTab !== 'anomalies'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <AnomaliesRadar
               visible={activeTab === 'anomalies'}
@@ -192,6 +210,7 @@ const DashboardShell: React.FC = () => {
             <AboutThesis selectedCity={selectedCity} visible={activeTab === 'about'} />
           </Suspense></ScreenErrorBoundary>
         </div>}
+        </>}
       </main>
 
     </div>

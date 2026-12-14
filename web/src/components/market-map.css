@@ -265,3 +265,5 @@
   }
   .district-pair .market-details div { padding-block: .2rem; }
 }
+
+.market-listing-actions { display: flex; flex: 0 0 auto; align-items: center; gap: .25rem; }

@@ -4,6 +4,8 @@ import { fetchMarketAnalytics, fetchResearchEvidence } from '../api';
 import type { MarketAnalyticsCity, ResearchCityEvidence } from '../types';
 import { formatNum } from '../utils/format';
 import { radarDayLabel } from '../utils/radar';
+import { useGeoEstate } from '../context/GeoEstateContext';
+import { cityForecastAvailable } from '../utils/cities.mjs';
 import { CITY_NAMES } from '../utils/marketSections';
 import './market-sections.css';
 
@@ -11,10 +13,12 @@ const methods: Record<string,string> = {
   Ridge_Baseline_Tabular:'Ridge · линейная база', RandomForest_Tabular:'Random Forest', CatBoost_Tabular:'CatBoost · табличная модель',
   LightGBM_Spatial_H3_OSM:'LightGBM · признаки места и описания', CatBoost_Quick:'CatBoost · быстрая оценка', CatBoost_Spatial_H3_OSM:'CatBoost · подробная оценка',
 };
-const labels = Object.entries(CITY_NAMES);
 function number(value:number|null|undefined, digits = 1) { return Number.isFinite(value) ? Number(value).toLocaleString('ru-RU',{maximumFractionDigits:digits}) : '—'; }
 
 export function AboutThesis({ selectedCity, visible }: { selectedCity: string; visible: boolean }) {
+  const { meta } = useGeoEstate();
+  const labels = Object.entries(meta.cityLabels);
+  const freshnessCity = selectedCity === 'engels' ? 'engels' : 'moscow';
   const [results,setResults]=useState<ResearchCityEvidence[]>([]);
   const [status,setStatus]=useState<'loading'|'ready'|'error'>('loading');
   const [freshness,setFreshness]=useState<MarketAnalyticsCity[]>([]);
@@ -22,7 +26,8 @@ export function AboutThesis({ selectedCity, visible }: { selectedCity: string; v
   const [reviewCity,setReviewCity]=useState(selectedCity);
   const [version,setVersion]=useState(0);
   const [technicalOpen,setTechnicalOpen]=useState(false);
-  const evidenceVersion = useRef(-1), dateVersion = useRef(-1);
+  const evidenceVersion = useRef(-1), dateVersion = useRef<string>(null);
+  const dateScope = freshnessCity + ':' + version;
   useEffect(()=>{
     if (!technicalOpen || !visible || evidenceVersion.current === version) return;
     const controller=new AbortController();
@@ -33,16 +38,16 @@ export function AboutThesis({ selectedCity, visible }: { selectedCity: string; v
     return ()=>{controller.abort();window.clearTimeout(timeout);};
   },[technicalOpen,visible,version]);
   useEffect(()=>{
-    if (!technicalOpen || !visible || dateVersion.current === version) return;
+    if (!technicalOpen || !visible || dateVersion.current === dateScope) return;
     const controller=new AbortController();
     const timeout=window.setTimeout(()=>{controller.abort();setFreshStatus('error');},45000);
     setFreshStatus('loading');
-    void fetchMarketAnalytics('moscow',30,controller.signal).then(data=>{if(!controller.signal.aborted){dateVersion.current=version;setFreshness(data.cities);setFreshStatus('ready');}})
+    void fetchMarketAnalytics(freshnessCity,30,controller.signal).then(data=>{if(!controller.signal.aborted){dateVersion.current=dateScope;setFreshness(freshnessCity === 'engels' ? data.cities.filter(row => row.city === 'engels') : data.cities);setFreshStatus('ready');}})
       .catch(()=>{if(!controller.signal.aborted){setFreshness([]);setFreshStatus('error');}}).finally(()=>window.clearTimeout(timeout));
     return ()=>{controller.abort();window.clearTimeout(timeout);};
-  },[technicalOpen,visible,version]);
+  },[technicalOpen,visible,dateScope,freshnessCity]);
   useEffect(()=>setReviewCity(selectedCity),[selectedCity]);
-  const chosen=results.find(row=>row.city===reviewCity);
+  const chosen=cityForecastAvailable(reviewCity, meta.modelInfo) ? results.find(row=>row.city===reviewCity) : undefined;
   return <section className="workspace-width screen about-service" aria-labelledby="about-service-title">
     <header className="screen-heading"><h1 id="about-service-title">О сервисе</h1></header>
     <section className="market-section" aria-labelledby="service-how"><h2 id="service-how">Что означает прогноз</h2>
@@ -67,8 +72,8 @@ export function AboutThesis({ selectedCity, visible }: { selectedCity: string; v
       <p>Подробная модель CatBoost обучается на логарифме цены за м². Прогноз переводится обратно в рубли и масштабируется на площадь. H3 кодирует расположение, OpenStreetMap даёт признаки доступности инфраструктуры, из описаний извлекаются признаки квартиры. TreeSHAP объясняет вклад признаков, но не устанавливает причинность.</p>
       <p>Проверка пространственная: пять фолдов по блокам H3 Res 6, тестовые блоки не участвовали в обучении своего фолда. Это не проверка на будущих объявлениях. Целевая величина — цена объявления, не сделки. Значения ниже взяты из сохранённых отчётов обучения по соответствующим городам.</p>
       <h3>Последние наблюдения в выгрузках</h3>
-      <ul className="market-city-summaries service-freshness">{labels.map(([city,label])=>{
-        const row=freshness.find(item=>item.city===city);
+      <ul className={freshnessCity === 'engels' ? 'market-city-summaries market-city-single service-freshness' : 'market-city-summaries service-freshness'}>{(freshnessCity === 'engels' ? labels.filter(([id]) => id === 'engels') : labels).map(([city,label])=>{
+        const row=dateVersion.current===dateScope ? freshness.find(item=>item.city===city) : undefined;
         return <li key={city}><h3>{label}</h3><span>{freshStatus==='loading'?'Читаем дату…':freshStatus==='error'?'Дату не удалось прочитать':row?.last_day?radarDayLabel(row.last_day):'Подтверждённой даты нет'}</span></li>;
       })}</ul>
       <p className="market-note">Границы на карте — ячейки H3, не официальные районы. Дата последнего наблюдения не подтверждает, что объявление доступно или что квартира продана.</p>

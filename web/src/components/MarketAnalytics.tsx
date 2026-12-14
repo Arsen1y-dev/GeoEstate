@@ -44,25 +44,32 @@ function Activity({ city }: { city: MarketAnalyticsCity }) {
 export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selectedCity: string; visible: boolean; onOpenZone: (point: [number,number]) => void }) {
   const [publicFilters, setPublicFilters] = useSectionFilters('analytics');
   const period = Number(publicFilters.period ?? 30);
-  const [data, setData] = useState<MarketAnalyticsResult>();
+  const [loaded, setData] = useState<MarketAnalyticsResult>();
   const [status, setStatus] = useState<'loading'|'ready'|'error'>('loading');
   const [reload,setReload]=useState(0);
   const readyScope=useRef<string>(null);
+  const scope = `${selectedCity}:${period}:${reload}`;
+  const engels = selectedCity === 'engels';
   useEffect(() => {
     if (!visible) return;
-    const scope = `${selectedCity}:${period}:${reload}`;
     if (readyScope.current === scope) return;
     readyScope.current = null;
     const controller = new AbortController();
     const timer = window.setTimeout(() => { controller.abort(); setStatus('error'); },45000);
     setStatus('loading');setData(undefined);
     void fetchMarketAnalytics(selectedCity,period,controller.signal).then(result => {
-      if (!controller.signal.aborted) { readyScope.current = scope; setData(result);setStatus('ready'); }
+      if (!controller.signal.aborted) {
+        readyScope.current = scope;
+        setData(engels ? { ...result, cities: result.cities.filter(row => row.city === selectedCity),
+          selected: result.selected?.city === selectedCity ? result.selected : null } : result);
+        setStatus('ready');
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setStatus('error');
     }).finally(() => window.clearTimeout(timer));
     return () => { controller.abort();window.clearTimeout(timer); };
-  },[selectedCity,period,reload,visible]);
+  },[selectedCity,period,reload,visible,scope,engels]);
+  const data = readyScope.current === scope ? loaded : undefined;
   const city = data?.cities.find(c=>c.city===selectedCity);
   const details = data?.selected?.city === selectedCity ? data.selected : undefined;
   const maximum = details ? Math.max(1,...details.distribution.map(b=>b.count)) : 1;
@@ -71,7 +78,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
       <label className="market-report-filter">Период<select aria-label="Период наблюдения" value={period} onChange={event=>setPublicFilters({ period: event.target.value })}>{periods.map(days=><option key={days} value={days}>{days} дней</option>)}</select></label>
     </header>
     {status==='loading' ? <p role="status" className="market-note">Считаем показатели по выгрузкам…</p> : status==='error' ? <p role="alert" className="market-note">Не удалось загрузить аналитику. <button className="link-action" onClick={()=>setReload(n=>n+1)}><RefreshCw size={16}/> Повторить</button></p>
-      : data && <>
+      : data && (engels && !city?.available ? <p className="market-note" role="status">Для Энгельса нет подтверждённой статистики в выбранном периоде.</p> : <>
         <section className="market-section market-trend-section" aria-labelledby="market-trend-title">
           <h2 id="market-trend-title">Динамика цены за м²</h2>
           <p className="market-note market-trend-dates"><span>Цены объявлений</span>
@@ -80,7 +87,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
           <details className="market-section-details"><summary>Как считаем</summary>
             <p className="market-note">Это цены объявлений, не сделок и не весь рынок. Период заканчивается последней датой в выгрузке, не сегодняшним днём.</p>
             <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше трёх цен; дни без медианы оставляем пустыми. N показывает, сколько цен наблюдалось в выбранный день. Состав объявлений меняется, поэтому график не показывает изменение цены одних и тех же квартир.</p>
-            <p className="market-note">Для сравнения городов берём последнюю наблюдавшуюся цену каждого объявления в окне. Объявления, числившиеся снятыми к концу окна, исключаем. Одну квартиру могут разместить на нескольких площадках.</p>
+            <p className="market-note">Для {engels ? 'выборки города' : 'сравнения городов'} берём последнюю наблюдавшуюся цену каждого объявления в окне. Объявления, числившиеся снятыми к концу окна, исключаем. Одну квартиру могут разместить на нескольких площадках.</p>
             <details className="market-section-details"><summary>Дневные значения и объём</summary>
               {data.cities.map(row=><details className="market-section-details" key={row.city}><summary>{CITY_NAMES[row.city]}</summary>
                 <ul className="market-lifecycle-table">{row.series.map(day=><li key={day.day}>
@@ -90,8 +97,8 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
             </details>
           </details>
         </section>
-        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">Сравнение трёх городов</h2>
-          <ul className="market-city-summaries">{data.cities.map(row=> <li key={row.city} data-active={row.city===selectedCity}>
+        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">{engels ? 'Выборка · Энгельс' : 'Сравнение трёх городов'}</h2>
+          <ul className={engels ? 'market-city-summaries market-city-single' : 'market-city-summaries'}>{data.cities.map(row=> <li key={row.city} data-active={row.city===selectedCity}>
             <h3>{CITY_NAMES[row.city]??row.city}</h3>
             {!row.available ? <p className="market-note">Выгрузка недоступна</p> : <>
               <strong>{pps(row.median_ppm2)}</strong>
@@ -121,6 +128,6 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
             </li>)}</ul>:<p className="market-note">Нет зон с ценами в выбранном окне.</p>}
           </section>
         </>:<p className="market-note" role="status">Детальная статистика выбранного города недоступна.</p>}
-      </>}
+      </>)}
   </section>;
 }

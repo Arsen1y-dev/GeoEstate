@@ -1,14 +1,14 @@
+import { CITY_IDS } from './cities.mjs';
 import type { Estimate } from '../types';
 
 const HISTORY_KEY = 'geoestate-estimate-history-v1';
-const CITY_KEYS = new Set(['moscow', 'spb', 'saratov']);
 const MAX_PER_CITY = 10;
 
 export function isEstimate(value: unknown): value is Estimate {
   if (!value || typeof value !== 'object') return false;
   const row = value as Estimate;
   return typeof row.label === 'string' && row.label.length <= 240 &&
-    !!row.input && CITY_KEYS.has(row.input.city ?? '') && Number.isFinite(row.input.area_total) &&
+    !!row.input && CITY_IDS.has(row.input.city ?? '') && Number.isFinite(row.input.area_total) &&
     Number.isFinite(row.input.latitude) && Number.isFinite(row.input.longitude) &&
     Number.isFinite(row.input.rooms) && Number.isFinite(row.savedAt) &&
     !!row.prediction && Number.isFinite(row.prediction.predicted_price) &&

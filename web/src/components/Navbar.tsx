@@ -1,4 +1,5 @@
 import { Map, House, Radar, BarChart3, Heart, BookOpen, MapPin, Sun, Moon, ChevronDown } from 'lucide-react';
+import { cityMarketAvailable } from '../utils/cities.mjs';
 import { useGeoEstate, type TabId } from '../context/GeoEstateContext';
 
 const sections = [
@@ -47,7 +48,7 @@ export function Navbar() {
             <ChevronDown size={13} aria-hidden="true" />
             <select id="city-selector" value={selectedCity} aria-label="Выбор города"
               onChange={(event) => actions.setSelectedCity(event.target.value)}>
-              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id} disabled={!cityMarketAvailable(id, meta.modelInfo)}>{name}</option>)}
             </select>
           </label>
           <button type="button" onClick={actions.toggleDarkMode} title={theme} aria-label={theme} className="theme-control">

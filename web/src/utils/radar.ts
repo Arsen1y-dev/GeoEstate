@@ -1,9 +1,11 @@
+import { CITY_IDS } from './cities.mjs';
 import type { RadarObservation, RadarOffer } from '../types';
 import { hasUsableListingNumbers } from './listingReview';
 
 export const SOURCE_NAMES: Record<string, string> = { avito: 'Авито', cian: 'Циан', yandex: 'Яндекс Недвижимость' };
-export const CITIES = new Set(['moscow', 'spb', 'saratov']);
-const CITY_BOUNDS: Record<string, [number, number, number, number]> = { moscow: [55.1, 56.2, 36.7, 38.4], spb: [59.45, 60.35, 29.4, 31.1], saratov: [51.2, 52.1, 45.5, 49] };
+export const CITIES = CITY_IDS;
+// Broad coordinate sanity bounds, not jurisdiction boundaries. The catalogue supplies the city identity.
+const CITY_BOUNDS: Record<string, [number, number, number, number]> = { moscow: [55.1, 56.2, 36.7, 38.4], spb: [59.45, 60.35, 29.4, 31.1], saratov: [51.2, 52.1, 45.5, 49], engels: [51.2, 52.1, 45.5, 49] };
 
 export function offerKey(item: { city?: string; source?: string; offer_id: string }, city = '') {
   return `${item.city || city}:${item.source ?? ''}:${item.offer_id}`;
@@ -21,7 +23,7 @@ export function isRadarOffer(offer: unknown, city: string): offer is RadarOffer 
   const row = offer as RadarOffer;
   return typeof row.offer_id === 'string' && row.offer_id.length > 0 && typeof row.address === 'string'
     && typeof row.source === 'string' && Object.prototype.hasOwnProperty.call(SOURCE_NAMES, row.source)
-    && (!row.city || row.city === city) && hasUsableListingNumbers(row);
+    && (!row.city ? city !== 'engels' : row.city === city) && hasUsableListingNumbers(row);
 }
 
 export function externalOfferUrl(url?: string) {
@@ -48,7 +50,7 @@ export function filtersError(filters: RadarFilters) {
 }
 
 const marketDayFormat: Record<string, Intl.DateTimeFormat> = Object.fromEntries([...CITIES].map(city => [city, new Intl.DateTimeFormat('sv-SE', {
-  timeZone: city === 'saratov' ? 'Europe/Saratov' : 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
+  timeZone: (city === 'saratov' || city === 'engels') ? 'Europe/Saratov' : 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
 })]));
 
 export function localMarketDay(iso: string | null | undefined, city: string) {

@@ -1,3 +1,6 @@
+import { cityId } from './cities.mjs';
+export { cityId } from './cities.mjs';
+
 export type TabId = 'calculator' | 'map' | 'anomalies' | 'analytics' | 'favorites' | 'about';
 export type FilterQuery = Record<string, string>;
 export type OfferIdentity = { city: string; source: string; offerId: string };
@@ -7,7 +10,6 @@ export type DashboardRoute = { tab: TabId; city: string; filters: FilterQuery; d
 
 const sections: Record<TabId, string> = { calculator: 'assessment', map: 'map', anomalies: 'radar', analytics: 'analytics', favorites: 'favorites', about: 'about' };
 const tabs = Object.keys(sections) as TabId[];
-const cities = new Set(['moscow', 'spb', 'saratov']);
 const sources = new Set(['yandex', 'avito', 'cian']);
 const allowed: Partial<Record<TabId, Record<string, readonly string[]>>> = {
   anomalies: { discount: ['10','15','20','25','30','40','50'], rooms: ['all','0','1','2','3','4'], sort: ['discount','profit','price','drop'], archive: ['1'], drop: ['1'] },
@@ -15,10 +17,6 @@ const allowed: Partial<Record<TabId, Record<string, readonly string[]>>> = {
     scale: ['8','9'], status: ['all','active','closed'], min: ['1','3','5','10'], rooms: ['0','1','2','3','4','5','6','7','8','9','10'] },
   analytics: { period: ['7','14','30','60','90'] },
 };
-
-export function cityId(value: unknown): string | undefined {
-  return typeof value === 'string' && cities.has(value) ? value : undefined;
-}
 
 export function validFilters(tab: TabId, params: URLSearchParams | FilterQuery): FilterQuery {
   const values: FilterQuery = {};

@@ -1,0 +1,163 @@
+/* Local frontend regression; no live marketplace, dataset writes, or model calls. */
+const assert=require('node:assert/strict'), playwright=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const base=new URL(process.env.GEOESTATE_HTTP||'http://127.0.0.1:39755/');
+if (!['127.0.0.1','localhost','[::1]'].includes(base.hostname)) throw new Error('Use a local app');
+const engine=process.env.BROWSER_ENGINE||'chromium';
+const cityStamp='2026-11-09T10:00:00+00:00', geocentre=[51.495,46.13];
+const a='Энгельс, Тестовая улица, 9', b='Энгельс, Тестовая улица, 11', foreign='Саратов, Тестовая улица, 9';
+const place=(label, point=geocentre)=>[label,...point,'address'];
+const listing=(id,address,price,city='engels')=>({city, offer_id:String(id), source:'yandex', address, price, rooms:2, area_total:47,
+  latitude:geocentre[0], longitude:geocentre[1], url:`https://realty.yandex.ru/offer/${id}/`,status:'observed',observed_at:cityStamp});
+const first=listing(7001,a,5_300_000), second=listing(7002,b,5_700_000), neighbor=listing(8001,foreign,5_500_000,'saratov');
+const cell='8811aa7a4bfffff';
+const region={type:'Feature',geometry:{type:'Polygon',coordinates:[[[46.11,51.48],[46.15,51.48],[46.15,51.51],[46.11,51.51],[46.11,51.48]]]},
+  properties:{h3_index:cell,centroid_lat:51.495,centroid_lon:46.13,listings_count:2,median_price_per_m2:116000,active_count:2,closed_count:0,
+    unknown_count:0,infrastructure_available:false,observed_at:cityStamp,paired_count:0,change_pct:null}};
+const series=(city)=>({city,available:true,unique_offers:8,latest_offer_count:7,price_observations:12,paired_count:2,decreased_count:1,
+  median_ppm2:119000,decrease_pct:50,last_day:'2026-11-09',appeared:8,withdrawn:1,
+  series:[{day:'2026-11-08',count:4,median_ppm2:121000},{day:'2026-11-09',count:8,median_ppm2:119000}]});
+const analytics=(city,period)=>({start:'2026-11-08',end:'2026-11-09',period,cities:[series(city),series('moscow')],selected:{
+  city,distribution_count:2,distribution:[{from:5000000,to:6000000,count:2}],zones:[]}});
+async function fixture(page, capability, calls, configuration={}) {
+  await page.route('**/*',route=>{
+    const req=route.request(), url=new URL(req.url()), path=url.pathname, city=url.searchParams.get('city');
+    if(url.origin!==base.origin) return route.abort();
+    if(path.startsWith('/api/')) calls.push({path,city,method:req.method(),params:url.searchParams});
+    if(req.method()!=='GET') return route.abort();
+    if(path==='/health') return route.fulfill({json:{status:'healthy',model_loaded:true}});
+    if(path.endsWith('/model-info')) return route.fulfill({json:{cities:{saratov:{trained_city:'saratov'}, ...(capability?{engels:capability}:{})}}});
+    if(path.endsWith('/locations/engels.json')) return configuration.missingIndex ? route.fulfill({status:404}) : route.fulfill({json:[place(a),place(b),place(foreign)]});
+    if(path.endsWith('/locations/saratov.json')) return route.fulfill({json:[place(a),place(foreign)]});
+    if(path.endsWith('/valuation-catalog/building')) return route.fulfill({json:{}});
+    if(path.endsWith('/valuation-catalog/listing')) return route.fulfill({json:neighbor});
+    if(path.endsWith('/market-map/layers')) return route.fulfill({json:{type:'FeatureCollection',city:configuration.foreignLayer?'saratov':city,
+      resolution:8,features:[region],listings_count:2,observed_at:cityStamp}});
+    if(path.includes('/market-map/areas/')) return route.fulfill({json:{items:[first,second,neighbor],total:3,observed_at:cityStamp}});
+    if(path.endsWith('/market-analytics')) return route.fulfill({json:analytics(configuration.foreignAnalytics?'saratov':city,Number(url.searchParams.get('period')))});
+    if(path.endsWith('/research-evidence')) return route.fulfill({json:{cities:[]}});
+    if(path.endsWith('/offer-radar/observations')) return route.fulfill({json:{city,items:[first,second].filter(row=>url.searchParams.getAll('offers').includes('yandex:'+row.offer_id)).map(row=>({
+      source:row.source,offer_id:row.offer_id,latest_price:row.price,price_observed_at:cityStamp,status:'observed',status_observed_at:cityStamp,last_recheck_at:null,
+    }))}});
+    if(path.endsWith('/offer-radar')) return route.fulfill({json:{items:[],total_found:0,active_count:0}});
+    if(path.startsWith('/api/')) return route.fulfill({status:503,json:{}});
+    return route.continue();
+  });
+}
+const allowed={market_supported:true,map_supported:true,forecast_supported:false,trained_city:null};
+const nav=(page,name)=>page.getByRole('navigation',{name:'Основная навигация'}).getByRole('button',{name,exact:true});
+const choose=(page,city)=>page.getByLabel('Выбор города').selectOption(city);
+const heading=(page,name)=>page.getByRole('heading',{name,exact:true});
+const noForecast=page=>page.getByText('Для Энгельса пока нет проверенной модели оценки.',{exact:true});
+const noWrites=calls=>assert(!calls.some(q=>q.method!=='GET' || /\/predict$|\/explain$/.test(q.path)));
+async function setup(browser, viewport, capability, config) {
+  const page=await browser.newPage({viewport,reducedMotion:'reduce'}), calls=[], errors=[];
+  page.setDefaultTimeout(20_000);
+  page.on('pageerror',error=>errors.push(error.message));
+  await fixture(page,capability,calls,config);
+  return {page,calls,errors};
+}
+
+(async()=>{
+  const browser=await playwright[engine].launch({headless:true,
+    ...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
+  try {
+    const off=await setup(browser,{width:390,height:844},null);
+    try {
+      await off.page.goto(base.href); await heading(off.page,'Оценка квартиры').waitFor();
+      assert.equal(await off.page.locator('#city-selector option[value="engels"]').count(),0);
+      off.calls.length=0;
+      await off.page.goto(new URL('?section=map&city=engels',base).href);
+      await off.page.getByText(/Рынок Энгельса пока не подключён/).waitFor();
+      assert.equal(new URL(off.page.url()).searchParams.get('city'),'engels');
+      assert(!off.calls.some(q=>q.city || q.path.includes('market-map')));
+      assert.deepEqual(off.errors,[]);
+    } finally { await off.page.context().close(); }
+    const empty=await setup(browser,{width:390,height:844},{...allowed,map_supported:false,forecast_supported:true,trained_city:'saratov'},
+      {missingIndex:true,foreignAnalytics:true});
+    try {
+      await empty.page.goto(new URL('?section=assessment&city=engels',base).href);
+      await noForecast(empty.page).waitFor();
+      await empty.page.getByText('Для Энгельса пока нет подтверждённого адресного индекса.').waitFor();
+      await nav(empty.page,'Карта').click();
+      await empty.page.getByText('Слой рынка Энгельса пока недоступен.').waitFor();
+      assert(!empty.calls.some(q=>q.path.includes('market-map')));
+      await nav(empty.page,'Аналитика').click();
+      await empty.page.getByText(/Для Энгельса нет подтверждённой статистики/).waitFor();
+      noWrites(empty.calls); assert.deepEqual(empty.errors,[]);
+    } finally { await empty.page.context().close(); }
+    for (const [width,height] of [[320,568],[390,844],[1512,980]]) {
+      const fixturePage=await setup(browser,{width,height},allowed);
+      const {page,calls,errors}=fixturePage;
+      try {
+        await page.goto(new URL('?section=assessment&city=saratov',base).href);
+        const loc=page.locator('#calc-location');
+        await loc.fill('Тестовая 9');
+        await page.getByRole('listbox').getByRole('option').filter({hasText:foreign}).waitFor();
+        assert.equal(await page.getByRole('listbox').getByRole('option').count(),1);
+        assert.equal(await page.getByRole('listbox').getByRole('option').filter({hasText:a}).count(),0);
+        await page.getByRole('listbox').getByRole('option').filter({hasText:foreign}).click();
+        await page.locator('#calc-area').fill('59');
+        assert(await page.getByRole('button',{name:'Оценить квартиру',exact:true}).isEnabled());
+        await choose(page,'engels'); await noForecast(page).waitFor();
+        assert.equal(await page.locator('#calc-area').inputValue(),'');
+        const marker=calls.length;
+        await loc.fill('Тестовая 9');
+        await page.getByRole('listbox').getByRole('option').filter({hasText:a}).click();
+        assert.equal(await page.getByRole('listbox').getByRole('option').filter({hasText:foreign}).count(),0);
+        await page.locator('#calc-area').fill('47'); await page.locator('#calc-area').press('Enter');
+        assert.equal(await page.getByRole('button',{name:'Оценить квартиру',exact:true}).count(),0);
+        assert.equal(await page.getByText('Ищу по бюджету',{exact:true}).count(),0);
+        await page.getByText('Вставить ссылку на объявление',{exact:true}).click();
+        await page.locator('#calc-listing-url').fill('https://realty.yandex.ru/offer/8001/');
+        await page.getByRole('button',{name:'Заполнить из объявления'}).click();
+        await page.getByText('Не удалось подтвердить, что объявление относится к выбранному городу.').waitFor();
+        assert.equal(await loc.inputValue(),a);
+        await nav(page,'Радар').click(); await page.getByText(/Предложения «ниже оценки» не показываем/).waitFor();
+        assert(!calls.slice(marker).some(q=>q.path.endsWith('/offer-radar')));
+        await nav(page,'Карта').click(); await heading(page,'Карта рынка').waitFor();
+        await page.getByText(/Границы внутригородских районов Энгельса не подтверждены/).waitFor();
+        assert(await page.getByRole('button',{name:'Районы',exact:true}).isDisabled());
+        await page.getByRole('button',{name:'Выбрать область в центре'}).click();
+        const panel=page.getByTestId('market-map-area');
+        await panel.getByRole('link',{name:a,exact:true}).waitFor();
+        assert(!await panel.getByRole('link',{name:foreign,exact:true}).count());
+        for(const label of [a,b]) await panel.getByRole('button',{name:'В избранном: '+label}).click();
+        assert.equal(await panel.getByRole('button',{name:'Оценить квартиру в этой области'}).count(),0);
+        const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('geoestate-favorite-offers-v1')));
+        assert.equal(stored.length,2);
+        assert(stored.every(item=>item.key.startsWith('engels:yandex:') && item.offer.market_only && !('predicted_price' in item.offer) && !('undervalued_pct' in item.offer)));
+        await nav(page,'Избранное').click();
+        const rows=page.getByTestId('favorite-offer');
+        await rows.first().waitFor();
+        assert.equal(await rows.count(),2);
+        for(const row of await rows.all()) await row.getByRole('checkbox').check();
+        await page.getByRole('button',{name:'Сравнить (2)',exact:true}).click();
+        const dialog=page.getByRole('dialog',{name:'Сравнение квартир'});
+        const savedPrices=dialog.getByRole('row').filter({hasText:'Сохранённая цена'});
+        assert.match(await savedPrices.innerText(),/5\s300\s000/); assert.match(await savedPrices.innerText(),/5\s700\s000/);
+        await page.keyboard.press('Escape');
+        await rows.filter({hasText:a}).getByRole('button',{name:'На карте',exact:true}).click();
+        await page.getByText('Сохранённое объявление',{exact:true}).waitFor();
+        assert.equal(await page.getByRole('button',{name:'Сравнить с оценкой',exact:true}).count(),0);
+        await page.getByRole('button',{name:'Назад к объявлению'}).click();
+        await rows.filter({hasText:a}).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('city'),'engels');
+        await page.reload(); await rows.first().waitFor();
+        assert.equal(await rows.count(),2);
+        await nav(page,'Аналитика').click(); await heading(page,'Выборка · Энгельс').waitFor();
+        assert.equal(await page.locator('.market-report').getByText('Москва',{exact:true}).count(),0);
+        assert(calls.some(q=>q.path.endsWith('/offer-radar/observations')&&q.city==='engels'));
+        assert(calls.slice(marker).every(q=>q.city==null || q.city==='engels'), 'A selected Engels view must not fetch another city');
+        await nav(page,'Оценка').click(); await noForecast(page).waitFor();
+        assert.equal(await loc.inputValue(),a);
+        assert.equal(await page.locator('#calc-area').inputValue(),'47');
+        await choose(page,'saratov');
+        await page.waitForFunction(()=>document.querySelector('#calc-area').value==='59');
+        assert.equal(await loc.inputValue(),foreign);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
+        noWrites(calls); assert.deepEqual(errors,[]);
+        console.log(`PASS ${engine} ${width}px: separate locality/capability, map+analytics, genuine prices in favorites, Back, reload, no other city or inference`);
+      } finally { await page.context().close(); }
+    }
+  } finally { await browser.close(); }
+})().catch(err=>{console.error(err);process.exitCode=1;});

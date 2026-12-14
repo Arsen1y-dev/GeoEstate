@@ -6,7 +6,7 @@ import { radarDayLabel } from '../utils/radar';
 import { CITY_NAMES } from '../utils/marketSections';
 import { DAY_MS, trendCalendar, trendDay, trendDayMs, trendHasPrice, trendSegments } from '../utils/marketTrend';
 
-const CITY_COLORS: Record<string, string> = { moscow: 'var(--series-a)', spb: 'var(--series-b)', saratov: 'var(--series-c)' };
+const CITY_COLORS: Record<string, string> = { moscow: 'var(--series-a)', spb: 'var(--series-b)', saratov: 'var(--series-c)', engels: 'var(--series-a)' };
 const axisDate = new Intl.DateTimeFormat('ru-RU', { timeZone:'UTC', day:'numeric', month:'short' });
 const marketPrice = (value: number) => `${formatNum(value)} ₽/м²`;
 

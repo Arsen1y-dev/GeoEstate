@@ -383,3 +383,8 @@
 .calc-price-editor [aria-invalid=true], .valuation-buyer-actions [aria-invalid=true] { border-color: var(--warning-ink); }
 .nearby-evidence { color: var(--secondary); font-size: .8125rem; }
 .nearby-evidence strong { color: var(--ink); }
+
+/* Until a real city image is supplied, use the normal panel surface. */
+.price-scene[data-city="engels"] { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.price-scene[data-city="engels"] .price-content { padding-inline: var(--pad); }
+.price-scene[data-city="engels"] .price-photo { display: none; }

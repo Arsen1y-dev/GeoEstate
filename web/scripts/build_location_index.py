@@ -10,10 +10,11 @@ from pathlib import Path
 from statistics import median
 
 ROOT = Path(__file__).resolve().parents[2]
-CITIES = ("moscow", "spb", "saratov")
+CITIES = ("moscow", "spb", "saratov", "engels")
 HOUSE = re.compile(
     r"^(?:(?:д(?:ом)?|вл|владение)\.?\s*)?\d+[\dА-Яа-я/\s-]*$", re.IGNORECASE
 )
+ENGELS = re.compile(r"^(?:(?:город|г\.?)\s*)?Энгельс$", re.IGNORECASE)
 DISTRICT = re.compile(r"\b(?:район|микрорайон|мкр\.?)\b", re.IGNORECASE)
 
 
@@ -34,6 +35,10 @@ def build(city):
             address = row["address"].strip()
             parts = [part.strip() for part in address.split(",") if part.strip()]
             if not coords or not parts:
+                continue
+            # This index never borrows rows from the former Saratov source.
+            engels = any(ENGELS.fullmatch(part) for part in parts)
+            if city == "engels" and not engels:
                 continue
             if (
                 len(parts) >= 3
@@ -76,6 +81,9 @@ def main():
     directory = ROOT / "web/public/locations"
     directory.mkdir(exist_ok=True, parents=True)
     for city in CITIES:
+        if city == "engels" and not (ROOT / "data/processed/engels/enriched_listings.csv").is_file():
+            print("engels: no dedicated catalogue; not publishing a generated index")
+            continue
         data = build(city)
         (directory / f"{city}.json").write_text(
             json.dumps(data, ensure_ascii=False, separators=(",", ":"))

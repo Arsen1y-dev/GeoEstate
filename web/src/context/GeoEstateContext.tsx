@@ -4,6 +4,7 @@ import { checkHealth, fetchModelInfo } from '../api';
 import { runWithViewTransition } from '../components/ViewTransition';
 
 import { cityId, readDashboardRoute, routeSearch, validFilters, type DashboardRoute, type FilterQuery, type NavigationDetails, type OfferTrail, type TabId } from '../utils/dashboardRoute';
+import { CITY_NAMES, cityMarketAvailable, cityForecastAvailable } from '../utils/cities.mjs';
 import { saveRadarBudget } from '../utils/valuationIntent';
 export type { TabId } from '../utils/dashboardRoute';
 
@@ -54,16 +55,11 @@ export interface GeoEstateContextValue {
   meta: {
     cityLabels: Record<string, string>;
     modelInfo: ModelInfo | null;
+    capabilitiesResolved: boolean;
   };
 }
 
 export const GeoEstateContext = createContext<GeoEstateContextValue | null>(null);
-
-const BASE_CITY_NAMES: Record<string, string> = {
-  moscow: 'Москва',
-  spb: 'Санкт-Петербург',
-  saratov: 'Саратов',
-};
 
 const THEME_STORAGE_KEY = 'geoestate-theme';
 
@@ -131,6 +127,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isBackendHealthy, setIsBackendHealthy] = useState<boolean>(false);
   const [prefillData, setPrefillData] = useState<ValuationPrefill | null>(null);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [capabilitiesResolved, setCapabilitiesResolved] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
@@ -162,23 +159,19 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     let mounted = true;
     fetchModelInfo()
       .then((info) => {
-        if (mounted) setModelInfo(info);
+        if (mounted) { setModelInfo(info); setCapabilitiesResolved(true); }
       })
       .catch(() => {
-        // Backend offline; keep clean city names without stale hardcoded numbers
+        if (mounted) { setModelInfo(null); setCapabilitiesResolved(true); }
       });
     return () => {
       mounted = false;
     };
   }, [isBackendHealthy]);
 
-  const cityLabels = useMemo<Record<string, string>>(() => {
-    const labels: Record<string, string> = {};
-    for (const [cityKey, baseName] of Object.entries(BASE_CITY_NAMES)) {
-      labels[cityKey] = baseName;
-    }
-    return labels;
-  }, [modelInfo]);
+  const cityLabels = useMemo<Record<string, string>>(() => Object.fromEntries(
+    Object.entries(CITY_NAMES).filter(([city]) => city === selectedCity || cityMarketAvailable(city, modelInfo))
+  ), [modelInfo, selectedCity]);
 
   const setActiveTab = useCallback((tab: TabId) => {
     if (tab === routeRef.current.tab) return;
@@ -189,12 +182,12 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [navigate]);
 
   const setSelectedCity = useCallback((city: string) => {
-    if (!cityId(city) || city === routeRef.current.city) return;
+    if (!cityId(city) || !cityMarketAvailable(city, modelInfo) || city === routeRef.current.city) return;
     runWithViewTransition('tab-fade', () => {
       setPrefillData(null);
       navigate(routeRef.current.tab, city);
     });
-  }, [navigate]);
+  }, [navigate, modelInfo]);
 
   const toggleDarkMode = useCallback(() => {
     const next = !isDarkMode;
@@ -226,10 +219,11 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const openRadarBudget = useCallback((ceiling: number) => {
     const city = routeRef.current.city;
+    if (!cityForecastAvailable(city, modelInfo)) return;
     const radarBudgetIntent = saveRadarBudget(city, ceiling);
     if (!radarBudgetIntent) return;
     runWithViewTransition('nav-forward', () => navigate('anomalies', city, { radarBudgetIntent }));
-  }, [navigate]);
+  }, [navigate, modelInfo]);
 
   const clearRadarBudget = useCallback(() => {
     const current = routeRef.current;
@@ -293,6 +287,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       meta: {
         cityLabels,
         modelInfo,
+        capabilitiesResolved,
       },
     }),
     [
@@ -304,6 +299,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       route,
       cityLabels,
       modelInfo,
+      capabilitiesResolved,
       setActiveTab,
       setSelectedCity,
       toggleDarkMode,

@@ -274,9 +274,13 @@ export interface TopFeatureEntry {
 }
 
 export interface CityModelSummary {
-  trained_city?: string;
-  model_type?: string;
-  n_train_samples: number;
+  trained_city?: string | null;
+  market_supported?: boolean;
+  map_supported?: boolean;
+  districts_supported?: boolean;
+  forecast_supported?: boolean;
+  model_type?: string | null;
+  n_train_samples?: number;
   n_total_samples?: number;
   active_count?: number;
   closed_count?: number;

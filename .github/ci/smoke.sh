@@ -37,3 +37,5 @@ export GEOESTATE_HTTP="http://127.0.0.1:$(cat "$tmp/port")/"
 export PLAYWRIGHT_MODULE="$PWD/.github/ci/browser/node_modules/playwright"
 node web/scripts/valuation-intent-validation.cjs
 node web/scripts/favorite-review-validation.cjs
+
+node web/scripts/engels-market-validation.cjs

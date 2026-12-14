@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Heart, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
+import { addressMatchesMarket } from '../utils/cities.mjs';
 import { fetchOfferRadar } from '../api';
 import type { OfferRadarResult, RadarOffer } from '../types';
 import { formatDecimal, formatNum, formatRub } from '../utils/format';
@@ -90,7 +91,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
       const unique = new Map<string, RadarOffer>();
       let invalid = Number.isFinite(result.invalid_count) ? result.invalid_count ?? 0 : 0;
       for (const row of result.items) {
-        if (isRadarOffer(row, selectedCity)) unique.set(offerKey(row, selectedCity), row);
+        if (isRadarOffer(row, selectedCity) && addressMatchesMarket(selectedCity, row.address)) unique.set(offerKey(row, selectedCity), row);
         else invalid++;
       }
       setData({ ...result, items: [...unique.values()], invalid_count: invalid }); setStatus('ready');

@@ -189,3 +189,5 @@
   .favorite-changes-count { grid-row: auto; }
   .favorite-changes summary svg { grid-area: auto; }
 }
+
+.market-city-summaries.market-city-single { grid-template-columns: minmax(0, 1fr); }

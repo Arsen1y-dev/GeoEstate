@@ -1,4 +1,4 @@
-export const CITY_NAMES: Record<string, string> = { moscow: 'Москва', spb: 'Санкт-Петербург', saratov: 'Саратов' };
+export { CITY_NAMES } from './cities.mjs';
 
 const dateShort = new Intl.DateTimeFormat('ru-RU', { timeZone:'UTC', day:'numeric', month:'short' });
 const dateYear = new Intl.DateTimeFormat('ru-RU', { timeZone:'UTC', day:'numeric', month:'short', year:'numeric' });

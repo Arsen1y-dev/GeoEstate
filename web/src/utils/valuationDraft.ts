@@ -1,7 +1,7 @@
+import { CITY_IDS } from './cities.mjs';
 import type { ApartmentInput } from '../types';
 export type ValuationDraft = { input: ApartmentInput; label: string; query: string; hasPoint: boolean; price?: number };
 const STORAGE_KEY = 'geoestate-manual-drafts-v1';
-const CITIES = ['moscow', 'spb', 'saratov'];
 type Drafts = Record<string, ValuationDraft>;
 let memory: Drafts = {};
 let writeBlocked = false;
@@ -38,7 +38,7 @@ function readAll(): Drafts {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
     const valid: Drafts = {};
-    for (const city of CITIES) {
+    for (const city of CITY_IDS) {
       const row = draftFrom(raw?.[city], city);
       if (row) valid[city] = row;
     }
@@ -48,11 +48,11 @@ function readAll(): Drafts {
 }
 
 export function readValuationDraft(city: string) {
-  return CITIES.includes(city) ? readAll()[city] : undefined;
+  return CITY_IDS.has(city) ? readAll()[city] : undefined;
 }
 
 export function writeValuationDraft(city: string, value?: ValuationDraft) {
-  if (!CITIES.includes(city)) return;
+  if (!CITY_IDS.has(city)) return;
   const previous = readAll();
   const next = { ...previous };
   const draft = draftFrom(value, city);

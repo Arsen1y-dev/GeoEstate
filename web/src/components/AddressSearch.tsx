@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, Map } from 'lucide-react';
 
+import { addressMatchesMarket, hasMetro, isEngelsAddress } from '../utils/cities.mjs';
 import { findPlaces, indexPlaces, type Place, type PlaceKind } from '../utils/addressSearch';
 export type { Place } from '../utils/addressSearch';
 
@@ -28,14 +29,14 @@ const kinds: Record<PlaceKind, string> = {
 
 export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, initialQuery, onQueryChange }: Props) {
   const [query, setQuery] = useState(initialQuery ?? selectedLabel);
-  const [places, setPlaces] = useState<Place[]>([]);
+  const [places, setPlaces] = useState<{ city: string; rows: Place[] }>();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
     const controller = new AbortController();
-    setPlaces([]);
+    setPlaces(undefined);
     setState('loading');
     fetch(`${import.meta.env.BASE_URL}locations/${city}.json`, { signal: controller.signal })
       .then(async (response) => {
@@ -44,7 +45,11 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
       })
       .then((items) => {
         if (!controller.signal.aborted) {
-          setPlaces(items);
+          if (!Array.isArray(items)) throw new Error('invalid location index');
+          const rows = items.filter(item => Array.isArray(item) && typeof item[0] === 'string'
+            && addressMatchesMarket(city, item[0]) && (city !== 'engels' || isEngelsAddress(item[0]))
+            && Number.isFinite(item[1]) && Number.isFinite(item[2]) && Object.prototype.hasOwnProperty.call(kinds, item[3]));
+          setPlaces({ city, rows });
           setState('ready');
         }
       })
@@ -64,7 +69,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
     }
   }, [city, selectedLabel]);
 
-  const indexed = useMemo(() => indexPlaces([...suggestions, ...places]), [places, suggestions]);
+  const indexed = useMemo(() => indexPlaces([...suggestions, ...(places?.city === city ? places.rows : [])]), [city, places, suggestions]);
   const { options, missingExact } = useMemo(() => {
     const term = query === selectedLabel ? '' : query.trim();
     if (term.length < 2) return { options: suggestions.slice(0, 6), missingExact: false };
@@ -75,6 +80,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
   // close. A submit button must not move between pointerdown and pointerup.
   const showExactNotice = hasDraft && state === 'ready' && missingExact;
   const showEmptyNotice = hasDraft && query.trim().length >= 2 && !options.length;
+  const noCityIndex = city === 'engels' && (state === 'error' || state === 'ready' && !places?.rows.length);
   const descriptionIds = [`${inputId}-help`, invalid && errorId].filter(Boolean).join(' ');
 
   useEffect(() => {
@@ -115,7 +121,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
           aria-invalid={invalid || undefined}
           autoComplete="off"
           value={query}
-          placeholder={city === 'saratov' ? 'Улица, дом или район…' : 'Улица, дом или метро…'}
+          placeholder={!hasMetro(city) ? 'Улица, дом или район…' : 'Улица, дом или метро…'}
           onFocus={(event) => {
             if (query === selectedLabel) event.currentTarget.select();
             setOpen(true);
@@ -181,8 +187,9 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
           ))}
         </ul>
       )}
-      <p id={`${inputId}-help`} role="status" className={showEmptyNotice || showExactNotice ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
-        {showEmptyNotice && state === 'loading' ? 'Загружаем подсказки…'
+      <p id={`${inputId}-help`} role="status" className={noCityIndex || showEmptyNotice || showExactNotice ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
+        {noCityIndex ? 'Для Энгельса пока нет подтверждённого адресного индекса.'
+          : showEmptyNotice && state === 'loading' ? 'Загружаем подсказки…'
           : showEmptyNotice && state === 'error' ? 'Адреса недоступны. Выберите район или точку на карте.'
           : showExactNotice ? (options.length ? 'Точного адреса нет в базе. Можно выбрать похожий адрес или точку на карте.' : 'Точного адреса нет в базе. Попробуйте название улицы или выберите точку на карте.')
           : showEmptyNotice ? 'Совпадений нет. Попробуйте название улицы или района.'

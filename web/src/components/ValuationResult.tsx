@@ -1,3 +1,4 @@
+import { hasMetro } from '../utils/cities.mjs';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Landmark, TrainFront, Trees } from 'lucide-react';
 import type { ApartmentInput, Estimate, ExplanationResult, ListingReference, ListingSnapshot, RadarEstimate, ShapContribution } from '../types';
@@ -128,6 +129,8 @@ function Nearby({ state, city }: { state: ReturnType<typeof useNearby>; city: st
 
 interface ResultProps {
   priceLabel: string;
+  forecastUnavailable?: boolean;
+  onBrowseMarket?: () => void;
   priceEditor?: ReactNode;
   city: string;
   label: string;
@@ -143,7 +146,7 @@ interface ResultProps {
   favoriteAction?: ReactNode;
 }
 
-export function ValuationResult({ priceLabel, priceEditor, city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
+export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, onBrowseMarket, city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
   const { meta } = useGeoEstate();
   const prediction = result?.prediction;
   const spatial = prediction?.spatial_metrics;
@@ -183,6 +186,11 @@ export function ValuationResult({ priceLabel, priceEditor, city, label, result, 
                 <p className="price-value">{formatRub(radarEstimate.predictedPrice)}</p>
                 {area > 0 && <p className="unit-value">{formatRub(radarEstimate.predictedPrice / area)} за м² · {formatDecimal(area)} м²</p>}
                 <p className="valuation-help">Диапазон не сохранён в радаре.</p>
+              </>
+            ) : forecastUnavailable ? (
+              <>
+                <p className="estimate-prompt">Для Энгельса пока нет проверенной модели оценки.</p>
+                {onBrowseMarket && <button type="button" className="link-action mt-2" onClick={onBrowseMarket}>Открыть карту рынка</button>}
               </>
             ) : (
               <p className="estimate-prompt">
@@ -226,7 +234,7 @@ export function ValuationResult({ priceLabel, priceEditor, city, label, result, 
               <Landmark aria-hidden="true" />
               <dt>До центра</dt><dd>{formatDecimal(spatial.dist_center_km)} км</dd>
             </div>
-            {result?.input.city !== 'saratov' && spatial.dist_metro_m >= 0 && (
+            {hasMetro(city) && spatial.dist_metro_m >= 0 && (
               <div>
                 <TrainFront aria-hidden="true" />
                 <dt>До метро</dt><dd>{formatNum(spatial.dist_metro_m)} м</dd>
