@@ -66,3 +66,16 @@ test('published room medians are restricted to the same city, historical period 
     assert.equal(engelsRoomGroups(changed, archive), undefined);
   }
 });
+
+test('the separate December sample contains only approved aggregate observations, not live inventory or a series', () => {
+  const snapshot = JSON.parse(readFileSync(new URL('../src/data/engels-december-observations.json', import.meta.url), 'utf8'));
+  assert.deepEqual(snapshot, {
+    city: 'engels', schema_version: 1, observation_scope: 'historical_only', availability_evaluated: false,
+    period: { first_day: '2026-12-02', last_day: '2026-12-08', observed_days: 6 },
+    median_ppm2: 101300, price_observations: 132, groups: [
+      { rooms: '0–1', count: 39, median_ppm2: 130000 },
+      { rooms: '2', count: 51, median_ppm2: 98500 },
+      { rooms: '3+', count: 42, median_ppm2: 85900 },
+    ],
+  });
+});

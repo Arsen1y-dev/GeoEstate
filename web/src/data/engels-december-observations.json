@@ -1,0 +1,1 @@
+{"availability_evaluated":false,"city":"engels","groups":[{"count":39,"median_ppm2":130000,"rooms":"0–1"},{"count":51,"median_ppm2":98500,"rooms":"2"},{"count":42,"median_ppm2":85900,"rooms":"3+"}],"median_ppm2":101300,"observation_scope":"historical_only","period":{"first_day":"2026-12-02","last_day":"2026-12-08","observed_days":6},"price_observations":132,"schema_version":1}

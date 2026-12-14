@@ -9,6 +9,7 @@ import { radarDayLabel } from '../utils/radar';
 import './market-sections.css';
 
 import { cityArchiveOnly } from '../utils/cities.mjs';
+import december from '../data/engels-december-observations.json';
 import { CITY_NAMES, marketWindowLabel } from '../utils/marketSections';
 import { ENGELS_PUBLIC_MIN_SAMPLE, MARKET_PERIODS, type MarketPeriod, type EngelsArchive } from '../utils/engelsArchive';
 const valueOrDash = (value: number | null | undefined) => Number.isFinite(value) ? formatNum(value) : '—';
@@ -138,5 +139,10 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: 
           </section>}
         </>:<p className="market-note" role="status">Детальная статистика выбранного города недоступна.</p>}
       </>)}
+    {archived && archive?.[90].end === '2026-11-26' && <section className="market-section" aria-labelledby="engels-december-title">
+      <h2 id="engels-december-title">Наблюдения за 2–8 декабря 2026 г.</h2>
+      <p>Медиана цены предложения: <strong>{pps(december.median_ppm2)}</strong>. {formatNum(december.price_observations)} наблюдения за {december.period.observed_days} дней.</p>
+      <p className="market-note">Это отдельная выборка. Выбор периода выше меняет только ноябрьский архив. По разнице медиан нельзя судить об изменении цен.</p>
+    </section>}
   </section>;
 }

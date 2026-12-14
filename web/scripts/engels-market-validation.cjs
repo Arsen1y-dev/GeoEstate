@@ -162,6 +162,7 @@ async function checkBaseMap(page) {
       await archive.getByText(/8 архивных объявл.*12 наблюдений/).waitFor();
       await archive.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
       assert(await archive.getByTestId('market-trend-chart').isVisible());
+      assert.equal(await archive.locator('#engels-december-title').count(),0);
       assert.match(await archive.innerText(),/9 нояб\./);
       assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
       assert(!await archive.getByText(/не снятым к концу периода/).count());
@@ -210,6 +211,17 @@ async function checkBaseMap(page) {
         assert.match(await table.getByRole('row').filter({hasText:'Студии'}).innerText(),/34\s+130\s?400/);
         assert.match(await table.getByRole('row').filter({hasText:'2 комнаты'}).innerText(),/401\s+102\s?200/);
         assert(await noForecast(page).evaluate(el=>el.getBoundingClientRect().height>10));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
+        const snapshot=page.getByRole('region',{name:'Наблюдения за 2–8 декабря 2026 г.'});
+        await snapshot.waitFor();
+        const text=await snapshot.innerText();
+        assert.match(text,/101\s?300 ₽\/м²/);
+        assert.match(text,/132 наблюдения за 6 дней/);
+        await page.getByText(/1\s?178 архивных объявл/).waitFor();
+        await page.getByLabel('Период наблюдения').selectOption('7');
+        await page.waitForFunction(()=>new URL(location.href).searchParams.get('period')==='7');
+        assert.equal(await snapshot.innerText(),text);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         assert(!calls.some(q=>q.city || q.path.includes('/locations/')));
         noWrites(calls); assert.deepEqual(errors,[]);
@@ -310,6 +322,7 @@ async function checkBaseMap(page) {
         await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
         const archive = page.getByTestId('market-analytics');
         await archive.getByText(/13 архивных объявл.*28 наблюдений/).waitFor();
+        assert.equal(await archive.locator('#engels-december-title').count(),0);
         assert.equal(new URL(page.url()).searchParams.get('section'),'analytics');
         await page.reload();
         await heading(page,'Архив цен · Энгельс').waitFor();
