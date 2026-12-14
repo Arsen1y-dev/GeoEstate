@@ -10,7 +10,7 @@ const CITY_COLORS: Record<string, string> = { moscow: 'var(--series-a)', spb: 'v
 const axisDate = new Intl.DateTimeFormat('ru-RU', { timeZone:'UTC', day:'numeric', month:'short' });
 const marketPrice = (value: number) => `${formatNum(value)} ₽/м²`;
 
-export function MarketTrend({ data }: { data: MarketAnalyticsResult }) {
+export function MarketTrend({ data, minDailySample = 3 }: { data: MarketAnalyticsResult; minDailySample?: number }) {
   const [full, setFull] = useState(false);
   const [chosen, setChosen] = useState<number>();
   const [box, setBox] = useState({ width: 400, height: 172 });
@@ -31,7 +31,7 @@ export function MarketTrend({ data }: { data: MarketAnalyticsResult }) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [!!calendar]);
-  if (!calendar) return <p className="market-note" role="status">Недостаточно данных для динамики цены за м². Для одной точки нужны хотя бы три цены за день.</p>;
+  if (!calendar) return <p className="market-note" role="status">Недостаточно данных для динамики цены за м². Для одной точки нужно не меньше {minDailySample} цен за день.</p>;
 
   const {start, end, last} = calendar;
   const selected = chosen != null && chosen >= start && chosen <= end ? chosen : last;

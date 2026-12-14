@@ -22,10 +22,20 @@ async function fixture(page, capability, calls, configuration={}) {
   await page.route('**/*',route=>{
     const req=route.request(), url=new URL(req.url()), path=url.pathname, city=url.searchParams.get('city');
     if(url.origin!==base.origin) return route.abort();
-    if(path.startsWith('/api/')) calls.push({path,city,method:req.method(),params:url.searchParams});
+    if(path.startsWith('/api/') || path.includes('/locations/') || path.endsWith('/engels-market-archive.json')) {
+      calls.push({path,city,method:req.method(),params:url.searchParams,headers:req.headers()});
+    }
     if(req.method()!=='GET') return route.abort();
+    if(path.endsWith('/engels-market-archive.json')) {
+      if (configuration.staticArchive === 'html') return route.fulfill({contentType:'text/html',body:'<p>Not found</p>'});
+      if (configuration.staticArchive) return route.fulfill({json:configuration.staticArchive});
+      return route.fulfill({status:404});
+    }
     if(path==='/health') return route.fulfill({json:{status:'healthy',model_loaded:true}});
-    if(path.endsWith('/model-info')) return route.fulfill({json:{cities:{saratov:{trained_city:'saratov'}, ...(capability?{engels:capability}:{})}}});
+    if(path.endsWith('/model-info')) {
+      const send = () => route.fulfill({json:{cities:{saratov:{trained_city:'saratov'}, ...(capability?{engels:capability}:{})}}});
+      return configuration.slowModelInfo ? new Promise(resolve=>setTimeout(resolve,300)).then(send) : send();
+    }
     if(path.endsWith('/locations/engels.json')) return configuration.missingIndex ? route.fulfill({status:404}) : route.fulfill({json:[place(a),place(b),place(foreign)]});
     if(path.endsWith('/locations/saratov.json')) return route.fulfill({json:[place(a),place(foreign)]});
     if(path.endsWith('/valuation-catalog/building')) return route.fulfill({json:{}});
@@ -117,6 +127,27 @@ async function setup(browser, viewport, capability, config) {
       noWrites(historical.calls); assert.deepEqual(historical.errors,[]);
       console.log(`PASS ${engine}: historical-only nullable operational metrics, archival sample/dates/chart, no active stock or listing lookup`);
     } finally { await historical.page.context().close(); }
+    const { publishedEngelsArchive } = await import('./engels-archive.fixture.mjs');
+    const invalid = publishedEngelsArchive();
+    invalid.periods[90].cities[0].series[0].offer_id = 'not-aggregate';
+    for (const staticArchive of ['html', invalid]) {
+      const blocked = await setup(browser,{width:390,height:844},null,{staticArchive});
+      try {
+        await blocked.page.goto(new URL('?section=analytics&city=engels',base).href);
+        await blocked.page.getByText(/Рынок Энгельса пока не подключён/).waitFor();
+        assert(await blocked.page.locator('#city-selector option[value="engels"]').isDisabled());
+        assert(!blocked.calls.some(q=>q.city || q.path.includes('/locations/')));
+        assert.deepEqual(blocked.errors,[]);
+      } finally { await blocked.page.context().close(); }
+    }
+    const unrelated = await setup(browser,{width:390,height:844},allowed,{staticArchive:publishedEngelsArchive(),slowModelInfo:true});
+    try {
+      await unrelated.page.goto(new URL('?section=analytics&city=engels',base).href);
+      await heading(unrelated.page,'Архив цен · Энгельс').waitFor();
+      assert(await unrelated.page.getByText(/7 объявл.*12 наблюдений/).isVisible());
+      assert(unrelated.calls.some(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
+      assert.deepEqual(unrelated.errors,[]);
+    } finally { await unrelated.page.context().close(); }
     for (const [width,height] of [[320,568],[390,844],[1512,980]]) {
       const fixturePage=await setup(browser,{width,height},allowed);
       const {page,calls,errors}=fixturePage;
@@ -190,6 +221,46 @@ async function setup(browser, viewport, capability, config) {
         noWrites(calls); assert.deepEqual(errors,[]);
         console.log(`PASS ${engine} ${width}px: separate locality/capability, map+analytics, genuine prices in favorites, Back, reload, no other city or inference`);
       } finally { await page.context().close(); }
+      const fallback = await setup(browser,{width,height},null,{staticArchive:publishedEngelsArchive()});
+      try {
+        const {page,calls,errors}=fallback;
+        await page.goto(new URL('?section=assessment&city=saratov',base).href);
+        await page.locator('#calc-area').fill('59');
+        await page.locator('#city-selector option[value="engels"]:enabled').waitFor({state:'attached'});
+        await choose(page,'engels');
+        const archive = page.getByTestId('market-analytics');
+        await archive.getByText(/13 архивных объявл.*28 наблюдений/).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('section'),'analytics');
+        await page.goBack();
+        await page.waitForFunction(()=>document.querySelector('#calc-area')?.value==='59');
+        await page.goForward();
+        await heading(page,'Архив цен · Энгельс').waitFor();
+        await page.reload();
+        await heading(page,'Архив цен · Энгельс').waitFor();
+        const marker = calls.map(q=>q.path).lastIndexOf('/engels-market-archive.json');
+        assert(marker>=0);
+        const selector=page.getByLabel('Период наблюдения');
+        const openDays = archive.getByRole('group',{name:'Выбрать день на графике цены'});
+        for (const period of ['7','14','30','60','90']) {
+          await selector.selectOption(period);
+          await archive.getByText(new RegExp(`2/${period} дней с медианой`)).waitFor();
+          await openDays.press('End');
+        }
+        await page.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
+        assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
+        for (const tab of ['Оценка','Карта','Радар','Избранное','О сервисе']) {
+          await nav(page,tab).click();
+          await page.getByText(/Для Энгельса доступен только архив цен/).waitFor();
+          assert(!await page.locator('#calc-area, #calc-location, #calc-listing-url').count());
+          await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
+          await heading(page,'Архив цен · Энгельс').waitFor();
+        }
+        assert(calls.slice(marker+1).every(q=>q.path.endsWith('/model-info')), JSON.stringify(calls.slice(marker+1)));
+        assert(calls.every(q=>!q.path.endsWith('/engels-market-archive.json') || q.method==='GET' && q.city===null && !q.headers.referer));
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
+        noWrites(calls); assert.deepEqual(errors,[]);
+        console.log(`PASS ${engine} ${width}px: verified public aggregate, five local periods, no archive endpoints/actions, reload and Back preserve separate states`);
+      } finally { await fallback.page.context().close(); }
     }
   } finally { await browser.close(); }
 })().catch(err=>{console.error(err);process.exitCode=1;});

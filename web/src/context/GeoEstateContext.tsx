@@ -6,6 +6,7 @@ import { runWithViewTransition } from '../components/ViewTransition';
 import { cityId, readDashboardRoute, routeSearch, validFilters, type DashboardRoute, type FilterQuery, type NavigationDetails, type OfferTrail, type TabId } from '../utils/dashboardRoute';
 import { CITY_NAMES, cityMarketAvailable, cityForecastAvailable } from '../utils/cities.mjs';
 import { saveRadarBudget } from '../utils/valuationIntent';
+import { fetchEngelsArchive, type EngelsArchive } from '../utils/engelsArchive';
 export type { TabId } from '../utils/dashboardRoute';
 
 const routeKey = (tab: TabId, city: string) => `${tab}:${city}`;
@@ -56,6 +57,7 @@ export interface GeoEstateContextValue {
     cityLabels: Record<string, string>;
     modelInfo: ModelInfo | null;
     capabilitiesResolved: boolean;
+    engelsArchive?: EngelsArchive;
   };
 }
 
@@ -128,6 +130,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [prefillData, setPrefillData] = useState<ValuationPrefill | null>(null);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [capabilitiesResolved, setCapabilitiesResolved] = useState(false);
+  const [archiveResolved, setArchiveResolved] = useState(false);
+  const [staticEngels, setStaticEngels] = useState<EngelsArchive>();
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
@@ -169,9 +173,23 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [isBackendHealthy]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    let mounted = true;
+    const timeout = window.setTimeout(() => controller.abort(), 4500);
+    void fetchEngelsArchive(controller.signal).then(result => {
+      if (mounted && !controller.signal.aborted) setStaticEngels(result);
+    }).catch(() => undefined).finally(() => {
+      if (mounted) setArchiveResolved(true);
+      window.clearTimeout(timeout);
+    });
+    return () => { mounted = false; window.clearTimeout(timeout); controller.abort(); };
+  }, []);
+
+  const engelsArchive = capabilitiesResolved && !cityMarketAvailable('engels', modelInfo) ? staticEngels : undefined;
   const cityLabels = useMemo<Record<string, string>>(() => Object.fromEntries(
-    Object.entries(CITY_NAMES).filter(([city]) => city === selectedCity || cityMarketAvailable(city, modelInfo))
-  ), [modelInfo, selectedCity]);
+    Object.entries(CITY_NAMES).filter(([city]) => city === selectedCity || cityMarketAvailable(city, modelInfo) || city === 'engels' && engelsArchive)
+  ), [modelInfo, selectedCity, engelsArchive]);
 
   const setActiveTab = useCallback((tab: TabId) => {
     if (tab === routeRef.current.tab) return;
@@ -182,12 +200,13 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [navigate]);
 
   const setSelectedCity = useCallback((city: string) => {
-    if (!cityId(city) || !cityMarketAvailable(city, modelInfo) || city === routeRef.current.city) return;
+    const archive = city === 'engels' && engelsArchive;
+    if (!cityId(city) || (!archive && !cityMarketAvailable(city, modelInfo)) || city === routeRef.current.city) return;
     runWithViewTransition('tab-fade', () => {
       setPrefillData(null);
-      navigate(routeRef.current.tab, city);
+      navigate(archive ? 'analytics' : routeRef.current.tab, city);
     });
-  }, [navigate, modelInfo]);
+  }, [navigate, modelInfo, engelsArchive]);
 
   const toggleDarkMode = useCallback(() => {
     const next = !isDarkMode;
@@ -287,7 +306,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       meta: {
         cityLabels,
         modelInfo,
-        capabilitiesResolved,
+        capabilitiesResolved: capabilitiesResolved && archiveResolved,
+        engelsArchive,
       },
     }),
     [
@@ -300,6 +320,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       cityLabels,
       modelInfo,
       capabilitiesResolved,
+      archiveResolved,
+      engelsArchive,
       setActiveTab,
       setSelectedCity,
       toggleDarkMode,

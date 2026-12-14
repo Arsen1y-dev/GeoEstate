@@ -18,8 +18,9 @@ function preload(section: (typeof sections)[number]) {
 export function Navbar() {
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, isBackendHealthy, isDarkMode } = state;
+  const archiveCity = selectedCity === 'engels' && !!meta.engelsArchive;
   const status = selectedCity === 'engels' && !cityForecastAvailable(selectedCity, meta.modelInfo)
-    ? cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Для Энгельса доступны архивные данные, модели оценки пока нет' : 'Рынок Энгельса пока недоступен'
+    ? archiveCity || cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Для Энгельса доступны архивные данные, модели оценки пока нет' : 'Рынок Энгельса пока недоступен'
     : isBackendHealthy ? 'Сервис оценки доступен' : 'Нет связи с сервисом оценки';
   const theme = isDarkMode ? 'Включить светлую тему' : 'Включить тёмную тему';
 
@@ -50,13 +51,13 @@ export function Navbar() {
             <ChevronDown size={13} aria-hidden="true" />
             <select id="city-selector" value={selectedCity} aria-label="Выбор города"
               onChange={(event) => actions.setSelectedCity(event.target.value)}>
-              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id} disabled={!cityMarketAvailable(id, meta.modelInfo)}>{name}</option>)}
+              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id} disabled={!cityMarketAvailable(id, meta.modelInfo) && !(id === 'engels' && meta.engelsArchive)}>{name}</option>)}
             </select>
           </label>
           <button type="button" onClick={actions.toggleDarkMode} title={theme} aria-label={theme} className="theme-control">
             {isDarkMode ? <Sun size={18} strokeWidth={1.75} /> : <Moon size={18} strokeWidth={1.75} />}
           </button>
-          <span role="status" title={status} aria-label={status} className="service-dot" data-online={isBackendHealthy} />
+          <span role="status" title={status} aria-label={status} className="service-dot" data-online={isBackendHealthy && (selectedCity !== 'engels' || cityForecastAvailable(selectedCity, meta.modelInfo))} />
         </div>
       </div>
     </header>
