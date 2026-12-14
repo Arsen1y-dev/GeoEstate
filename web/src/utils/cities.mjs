@@ -10,14 +10,18 @@ export function cityMarketAvailable(city, info) {
   return city !== 'engels' || info?.cities?.engels?.market_supported === true;
 }
 
+export function cityArchiveOnly(city, info) {
+  return city === 'engels' && info?.cities?.engels?.market_observation_scope === 'historical_only';
+}
+
 export function cityMapAvailable(city, info) {
-  return city !== 'engels' || cityMarketAvailable(city, info) && info.cities.engels.map_supported === true;
+  return city !== 'engels' || cityMarketAvailable(city, info) && !cityArchiveOnly(city, info) && info.cities.engels.map_supported === true;
 }
 
 export function cityForecastAvailable(city, info) {
   if (city !== 'engels') return true;
   const entry = info?.cities?.engels;
-  return entry?.market_supported === true && entry.forecast_supported === true && entry.trained_city === 'engels';
+  return !cityArchiveOnly(city, info) && entry?.market_supported === true && entry.forecast_supported === true && entry.trained_city === 'engels';
 }
 
 export function hasMetro(city) {

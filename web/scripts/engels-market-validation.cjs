@@ -33,7 +33,16 @@ async function fixture(page, capability, calls, configuration={}) {
     if(path.endsWith('/market-map/layers')) return route.fulfill({json:{type:'FeatureCollection',city:configuration.foreignLayer?'saratov':city,
       resolution:8,features:[region],listings_count:2,observed_at:cityStamp}});
     if(path.includes('/market-map/areas/')) return route.fulfill({json:{items:[first,second,neighbor],total:3,observed_at:cityStamp}});
-    if(path.endsWith('/market-analytics')) return route.fulfill({json:analytics(configuration.foreignAnalytics?'saratov':city,Number(url.searchParams.get('period')))});
+    if(path.endsWith('/market-analytics')) {
+      const body=analytics(configuration.foreignAnalytics?'saratov':city,Number(url.searchParams.get('period')));
+      if (configuration.archival && city === 'engels') {
+        body.observation_scope='historical_only';
+        body.availability_evaluated=false;
+        body.cities=[{...body.cities[0], latest_offer_count:null, appeared:null, withdrawn:null,
+          paired_count:null, decreased_count:null, decrease_pct:null, median_decrease_pct:null}];
+      }
+      return route.fulfill({json:body});
+    }
     if(path.endsWith('/research-evidence')) return route.fulfill({json:{cities:[]}});
     if(path.endsWith('/offer-radar/observations')) return route.fulfill({json:{city,items:[first,second].filter(row=>url.searchParams.getAll('offers').includes('yandex:'+row.offer_id)).map(row=>({
       source:row.source,offer_id:row.offer_id,latest_price:row.price,price_observed_at:cityStamp,status:'observed',status_observed_at:cityStamp,last_recheck_at:null,
@@ -87,6 +96,27 @@ async function setup(browser, viewport, capability, config) {
       await empty.page.getByText(/Для Энгельса нет подтверждённой статистики/).waitFor();
       noWrites(empty.calls); assert.deepEqual(empty.errors,[]);
     } finally { await empty.page.context().close(); }
+    const historical=await setup(browser,{width:390,height:844},{...allowed,map_supported:false,
+      archival_market_supported:true, market_observation_scope:'historical_only', archival_price_observations:12,
+      archival_first_day:'2026-11-08', archival_last_day:'2026-11-09'},
+      {missingIndex:true,archival:true});
+    try {
+      await historical.page.goto(new URL('?section=assessment&city=engels',base).href);
+      await noForecast(historical.page).waitFor();
+      assert(!await historical.page.getByText('Вставить ссылку на объявление',{exact:true}).isVisible());
+      await historical.page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
+      const archive = historical.page.getByTestId('market-analytics');
+      await heading(historical.page,'Архив цен · Энгельс').waitFor();
+      await archive.getByText(/8 архивных объявл.*12 наблюдений/).waitFor();
+      await archive.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
+      assert(await archive.getByTestId('market-trend-chart').isVisible());
+      assert.match(await archive.innerText(),/9 нояб\./);
+      assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
+      assert(!await archive.getByText(/не снятым к концу периода/).count());
+      assert(historical.calls.filter(q=>q.city).every(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
+      noWrites(historical.calls); assert.deepEqual(historical.errors,[]);
+      console.log(`PASS ${engine}: historical-only nullable operational metrics, archival sample/dates/chart, no active stock or listing lookup`);
+    } finally { await historical.page.context().close(); }
     for (const [width,height] of [[320,568],[390,844],[1512,980]]) {
       const fixturePage=await setup(browser,{width,height},allowed);
       const {page,calls,errors}=fixturePage;

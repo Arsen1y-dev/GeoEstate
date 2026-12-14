@@ -7,7 +7,7 @@ import { useFavoriteEstimates, setEstimateFavorite, undoFavoriteEstimate, type F
 import { externalOfferUrl, mapCoordinates, offerKey, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { formatDecimal, formatRub } from '../utils/format';
 import { observationDate } from '../utils/valuationPresentation';
-import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from '../utils/cities.mjs';
 import { CITY_NAMES } from '../utils/marketSections';
 import './market-sections.css';
 
@@ -51,7 +51,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   const offers = useFavoriteOffers(), estimates = useFavoriteEstimates();
   const { actions: { setActiveTab }, meta, state: { selectedCity } } = useGeoEstate();
   const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
-  const engelsObservations = cityMarketAvailable('engels', meta.modelInfo) && offers.some(entry => entry.offer.city === 'engels');
+  const engelsObservations = cityMarketAvailable('engels', meta.modelInfo) && !cityArchiveOnly('engels', meta.modelInfo) && offers.some(entry => entry.offer.city === 'engels');
   const currentOffers = useRef(offers);
   currentOffers.current = offers;
   const returnRow = useRef<HTMLLIElement>(null);
@@ -295,7 +295,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
             data-city={city} ref={node => { setRow(`offer:${key}`,node); if (wasRequested) returnRow.current = node; }} tabIndex={-1}>
             <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{scoped ? CITY_NAMES[city] : 'Ранее сохранённое объявление'} · {offer.rooms===0?'Студия':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p></div>
               <div><p className="market-note">Сохранённая цена предложения</p><strong>{formatRub(offer.actual_price)}</strong><p className="market-note">Сохранено {observationDate(savedAt)}</p></div></div>
-            {scoped ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
+            {scoped && !cityArchiveOnly(city, meta.modelInfo) ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
               : <p className="market-note">Для этого сохранённого снимка новые городские наблюдения недоступны.</p>}
             <div className="favorite-actions">{rowCheckbox(`offer:${key}`,offer.address)}
               {scoped && cityMapAvailable(city, meta.modelInfo) && mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}

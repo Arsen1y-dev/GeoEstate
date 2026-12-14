@@ -9,7 +9,7 @@ import math
 from collections import defaultdict
 from copy import copy
 from dataclasses import dataclass, field
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from threading import Lock
@@ -20,8 +20,9 @@ from fastapi import APIRouter, HTTPException, Query
 from . import analytics_snapshot
 from .market_map import BBOX, _signature
 from .radar_readonly import _events, _identity, _market_day, _rows
-from .market_city import (City, ENGELS, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature, engels_boundary,
-                          engels_row, matching_event, require_market_city)
+from .market_city import (City, ENGELS, HISTORICAL_ONLY, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature,
+                          engels_boundary, engels_historical_row, engels_row, is_historical, matching_event,
+                          require_market_city)
 from .valuation_catalog import _number, _parse_observed_at, _status, listing_key
 
 ROOT = Path(__file__).resolve().parents[2] / 'data'
@@ -65,18 +66,87 @@ class Offer:
         self.events[stamp] = price, state
 
 
+class EngelsCaptures:
+    """Dated asking prices, entirely separate from active stock and status logs."""
+
+    def __init__(self):
+        self.by_offer = defaultdict(dict)
+        self.now = datetime.now(timezone.utc).isoformat()
+
+    def add(self, key, row, area, capture):
+        if not capture or capture > self.now or not engels_historical_row(row):
+            return
+        price = _number(row.get('price'), 1, 1e11)
+        parsed = listing_key(row.get('url') or '')
+        if price is None or not parsed or parsed[0] != key:
+            return
+        history = self.by_offer[key]
+        value = (price, area)
+        # Multiple sources/IDs remain distinct. An inconsistent duplicate for
+        # the same marketplace, listing and instant invalidates that sample.
+        history[capture] = value if history.get(capture, value) == value else None
+
+    def finish(self):
+        self.by_day = defaultdict(dict)
+        for key, history in self.by_offer.items():
+            for stamp, value in sorted(history.items()):
+                if value is not None:
+                    self.by_day[_market_day(stamp, ENGELS)][key] = value
+        self.by_offer.clear()
+        self.first_day = min(self.by_day, default=None)
+        self.last_day = max(self.by_day, default=None)
+        self.price_observations = sum(map(len, self.by_day.values()))
+
+    def aggregate(self, period):
+        end = self.last_day
+        start = end - timedelta(days=period-1)
+        latest = {}
+        daily = []
+        for offset in range(period):
+            day = start + timedelta(days=offset)
+            values = self.by_day.get(day, {})
+            latest.update(values)
+            ppm = [price / area for price, area in values.values()]
+            daily.append({'day': day, 'covered': bool(ppm), 'count': len(ppm),
+                          'median_ppm2': median(ppm) if len(ppm) >= 3 else None,
+                          'appeared': None, 'withdrawn': None})
+        buckets = [0] * (len(BUCKETS) - 1)
+        for price, _ in latest.values():
+            for i, threshold in enumerate(BUCKETS[1:]):
+                if price < threshold:
+                    buckets[i] += 1
+                    break
+        scope = {'observation_scope': HISTORICAL_ONLY, 'availability_evaluated': False}
+        stats = {**scope, 'city': ENGELS, 'available': bool(latest),
+                 'first_day': self.first_day, 'last_day': self.last_day,
+                 'observed_days': sum(day['covered'] for day in daily), 'unique_offers': len(latest),
+                 'price_observations': sum(day['count'] for day in daily),
+                 'median_ppm2': median([price / area for price, area in latest.values()]) if len(latest) >= 3 else None,
+                 'latest_offer_count': None, 'appeared': None, 'withdrawn': None,
+                 'paired_count': None, 'decreased_count': None, 'decrease_pct': None,
+                 'median_decrease_pct': None, 'series': daily}
+        selected = {**scope, 'city': ENGELS, 'distribution_count': len(latest),
+                    'distribution': [{'from': lo, 'to': hi if math.isfinite(hi) else None, 'count': count}
+                                     for lo, hi, count in zip(BUCKETS, BUCKETS[1:], buckets)], 'zones': []}
+        return {**scope, 'start': start, 'end': end, 'period': period, 'cities': [stats], 'selected': selected}
+
+
 class MarketAnalytics:
     def __init__(self, city: City, collection: Path, logs: tuple[Path, ...]):
         self.city, self.offers = city, {}
         ymin, ymax, xmin, xmax = BBOX[city]
         strict = city == ENGELS
         boundary = engels_boundary() if strict else None
+        self.archive = EngelsCaptures() if strict else None
         for row in _rows(collection, FIELDS | LOCALITY_FIELDS | {'url'} if strict else FIELDS):
             key = _identity(row)
             area = _number(row.get('area_total'), 10, 500)
             if not key or area is None or str(row.get('is_share') or '').strip().lower() in {'true','yes','1','1.0','да'}:
                 continue
             if strict:
+                if is_historical(row):
+                    self.archive.add(key, row, area, _canonical(row.get("parsed_at")))
+                    continue  # These rows can never join the lifecycle timeline.
                 admitted, point = engels_row(row, boundary)
                 parsed = listing_key(row.get('url') or '')
                 if not admitted or not parsed or parsed[0] != key:
@@ -104,6 +174,8 @@ class MarketAnalytics:
                     current.observe(closed_at, None, state)
             elif observed:
                 current.observe(observed, _number(row.get('price'), 1, 1e11), state)
+        if self.archive is not None:
+            self.archive.finish()
         for path in logs:
             for row in _events(path):
                 self._observe_log(row)
@@ -413,6 +485,10 @@ def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
     indexes = {key: _load(key) for key in ((ENGELS,) if city == ENGELS else LEGACY_CITIES)}
     if not any(indexes.values()):
         raise HTTPException(503, 'Локальные выгрузки недоступны.')
+    if city == ENGELS:
+        archive = indexes[ENGELS].archive
+        if archive.price_observations:
+            return archive.aggregate(period)  # Keep archive and lifecycle metrics in separate outputs.
     end = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
     start = end - timedelta(days=period-1) if end else None
     cities, details = [], None

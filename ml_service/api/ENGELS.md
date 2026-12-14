@@ -40,3 +40,21 @@
   unavailable for Engels. No forecasts, inherited weights, fabricated market
   samples or claims about transaction prices. The production flag should stay
   off until real provenance-qualified data have been validated.
+
+## Aggregate-only historical capture archive
+
+A deduplicated and settlement/building-verified GAR input can mark rows
+observation_scope=historical_only. Such rows use the actual timezone-aware
+parsed_at capture timestamp, asking price and apartment area. Blank or dated
+statuses and real or supplied coordinates do not create an availability event
+or a map pin from these rows. There is no exposure through listing imports,
+building hints, nearby listings, the map, Favorites tracking or listing history.
+
+With the explicit preview switch and verified captures, model-info also reports
+archival_market_supported and returns market_observation_scope=historical_only,
+the count of usable capture observations and their first/last local days.
+Analytics counts each verified source/offer at most once per local day and
+publishes an aggregate, dated sample distribution and daily price medians.
+Window stocks, lifecycle, withdrawals and repricing are not evaluated and are
+returned as null. The dated sample is about captured offer prices, not current
+inventory, availability, asking prices today or transactions.

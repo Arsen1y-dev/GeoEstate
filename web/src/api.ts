@@ -244,11 +244,15 @@ export async function fetchMarketAnalytics(city: string, period: number, signal:
   const response = await fetch(`${API_BASE}/market-analytics?${new URLSearchParams({ city, period: String(period) })}`, { signal });
   if (!response.ok) throw new Error('Analytical sample unavailable');
   const data = await response.json() as import('./types').MarketAnalyticsResult;
-  if (!Array.isArray(data?.cities) || (data.start != null && !dateValue(data.start)) || (data.end != null && !dateValue(data.end))
+  const historicalOnly = data?.observation_scope === 'historical_only';
+  if (!Array.isArray(data?.cities) || (historicalOnly && (city !== 'engels' || data.availability_evaluated !== false)) || (data.start != null && !dateValue(data.start)) || (data.end != null && !dateValue(data.end))
     || data.cities.some(row => !row || typeof row.city !== 'string' || typeof row.available !== 'boolean'
       || !Array.isArray(row.series) || !row.series.every(point => point && dateValue(point.day) && countValue(point.count)
         && nullableMetric(point.median_ppm2) && (point.appeared == null || countValue(point.appeared)) && (point.withdrawn == null || countValue(point.withdrawn)))
-      || !countValue(row.unique_offers) || !countValue(row.price_observations) || !countValue(row.paired_count) || !countValue(row.decreased_count)
+      || !countValue(row.unique_offers) || !countValue(row.price_observations)
+      || (historicalOnly
+        ? row.city !== city || [row.latest_offer_count,row.appeared,row.withdrawn,row.paired_count,row.decreased_count,row.decrease_pct,row.median_decrease_pct].some(value => value != null)
+        : !countValue(row.paired_count) || !countValue(row.decreased_count))
       || !nullableMetric(row.median_ppm2) || !nullableMetric(row.decrease_pct) || !nullableMetric(row.median_decrease_pct))) throw new Error('Invalid analytical data');
   if (data.selected != null && (typeof data.selected.city !== 'string' || !countValue(data.selected.distribution_count)
       || !Array.isArray(data.selected.distribution) || !data.selected.distribution.every(bin => bin && finiteValue(bin.from)

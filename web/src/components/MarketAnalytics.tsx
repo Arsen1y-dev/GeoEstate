@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSectionFilters } from '../context/GeoEstateContext';
+import { useGeoEstate, useSectionFilters } from '../context/GeoEstateContext';
 import { MapPin, RefreshCw } from 'lucide-react';
 import { MarketTrend } from './MarketTrend';
 import { fetchMarketAnalytics } from '../api';
@@ -8,6 +8,7 @@ import { formatDecimal, formatNum } from '../utils/format';
 import { radarDayLabel } from '../utils/radar';
 import './market-sections.css';
 
+import { cityArchiveOnly } from '../utils/cities.mjs';
 import { CITY_NAMES, marketWindowLabel } from '../utils/marketSections';
 const periods = [7, 14, 30, 60, 90];
 const valueOrDash = (value: number | null | undefined) => Number.isFinite(value) ? formatNum(value) : '—';
@@ -43,6 +44,7 @@ function Activity({ city }: { city: MarketAnalyticsCity }) {
 
 export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selectedCity: string; visible: boolean; onOpenZone: (point: [number,number]) => void }) {
   const [publicFilters, setPublicFilters] = useSectionFilters('analytics');
+  const { meta } = useGeoEstate();
   const period = Number(publicFilters.period ?? 30);
   const [loaded, setData] = useState<MarketAnalyticsResult>();
   const [status, setStatus] = useState<'loading'|'ready'|'error'>('loading');
@@ -70,6 +72,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
     return () => { controller.abort();window.clearTimeout(timer); };
   },[selectedCity,period,reload,visible,scope,engels]);
   const data = readyScope.current === scope ? loaded : undefined;
+  const archived = engels && (cityArchiveOnly(selectedCity, meta.modelInfo) || data?.observation_scope === 'historical_only');
   const city = data?.cities.find(c=>c.city===selectedCity);
   const details = data?.selected?.city === selectedCity ? data.selected : undefined;
   const maximum = details ? Math.max(1,...details.distribution.map(b=>b.count)) : 1;
@@ -88,7 +91,8 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
           <details className="market-section-details"><summary>Как считаем</summary>
             <p className="market-note">Это цены объявлений, не сделок и не весь рынок. Период заканчивается последней датой в выгрузке, не сегодняшним днём.</p>
             <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше трёх цен; дни без медианы оставляем пустыми. N показывает, сколько цен наблюдалось в выбранный день. Состав объявлений меняется, поэтому график не показывает изменение цены одних и тех же квартир.</p>
-            <p className="market-note">Для {engels ? 'выборки города' : 'сравнения городов'} берём последнюю наблюдавшуюся цену каждого объявления в окне. Объявления, числившиеся снятыми к концу окна, исключаем. Одну квартиру могут разместить на нескольких площадках.</p>
+            <p className="market-note">{archived ? 'Для выборки города берём сохранённые цены объявлений. Не оценивали доступность, даты снятия или изменения конкретных объявлений.' :
+              `Для ${engels ? 'выборки города' : 'сравнения городов'} берём последнюю наблюдавшуюся цену каждого объявления в окне. Объявления, числившиеся снятыми к концу окна, исключаем. Одну квартиру могут разместить на нескольких площадках.`}</p>
             <details className="market-section-details"><summary>Дневные значения и объём</summary>
               {data.cities.map(row=><details className="market-section-details" key={row.city}><summary>{CITY_NAMES[row.city]}</summary>
                 <ul className="market-lifecycle-table">{row.series.map(day=><li key={day.day}>
@@ -103,31 +107,34 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
             <h3>{CITY_NAMES[row.city]??row.city}</h3>
             {!row.available ? <p className="market-note">Выгрузка недоступна</p> : <>
               <strong>{pps(row.median_ppm2)}</strong>
-              <p>{formatNum(row.latest_offer_count ?? row.unique_offers)} объявл. · {formatNum(row.price_observations)} наблюдений</p>
+              <p>{formatNum(archived ? row.unique_offers : row.latest_offer_count ?? row.unique_offers)} {archived ? 'архивных объявл.' : 'объявл.'} · {formatNum(row.price_observations)} наблюдений</p>
               <p className="market-note">Данные до {radarDayLabel(row.last_day) ?? 'нет даты'}</p>
             </>}
           </li>)}</ul>
-          <p className="market-note">Медиана по предложениям, не снятым к концу периода.</p>
+          <p className="market-note">{archived ? 'Медиана архивных цен объявлений. Сколько квартир сейчас в продаже, неизвестно.' : 'Медиана по предложениям, не снятым к концу периода.'}</p>
         </section>
         {city?.available && details ? <>
+          {!archived && <>
           <Activity city={city}/>
           <section className="market-section" aria-labelledby="market-drops-title"><h2 id="market-drops-title">Снижения цены · {CITY_NAMES[selectedCity]}</h2>
             <dl className="market-city-summaries market-drop-summary"><div><dt>Доля объявлений со снижением</dt><dd><strong>{percentOrDash(city.decrease_pct)}</strong></dd><dd>{formatNum(city.decreased_count)} из {formatNum(city.paired_count)} сопоставимых</dd></div>
               <div><dt>Медиана снижения</dt><dd><strong>{percentOrDash(city.median_decrease_pct)}</strong></dd><dd>Только среди тех, где цена снизилась</dd></div></dl>
             <p className="market-note">Сравниваем первую и последнюю фактические цены одного объявления в выбранном периоде. В знаменателе объявления, наблюдавшиеся минимум в два разных дня, включая лоты с неизменной ценой.</p>
           </section>
+          </>}
           <section className="market-section" aria-labelledby="market-distribution-title"><h2 id="market-distribution-title">Распределение цен · {CITY_NAMES[selectedCity]}</h2>
-            <p className="market-note">Последние наблюдения по {formatNum(details.distribution_count)} предложениям, не снятым к концу периода. Общая цена квартиры, ₽.</p>
+            <p className="market-note">{archived ? `Сохранённые цены из ${formatNum(details.distribution_count)} объявл. Общая цена квартиры, ₽.` :
+              `Последние наблюдения по ${formatNum(details.distribution_count)} предложениям, не снятым к концу периода. Общая цена квартиры, ₽.`}</p>
             {details.distribution_count>0 ? <ul className="market-distribution">{details.distribution.map(bin=><li key={bin.from}><span>{bin.to==null?`От ${formatNum(bin.from/1e6)} млн`:bin.from===0?`До ${formatNum(bin.to/1e6)} млн`:`${formatNum(bin.from/1e6)}–${formatNum(bin.to/1e6)} млн`}</span>
               <i aria-hidden="true"><i style={{width:`${100*bin.count/maximum}%`}}/></i><strong>{formatNum(bin.count)}</strong></li>)}</ul> : <p className="market-note">Нет датированных цен для распределения.</p>}
           </section>
-          <section className="market-section" aria-labelledby="market-zones-title"><h2 id="market-zones-title">Статистика по зонам H3 · {CITY_NAMES[selectedCity]}</h2>
+          {!archived && <section className="market-section" aria-labelledby="market-zones-title"><h2 id="market-zones-title">Статистика по зонам H3 · {CITY_NAMES[selectedCity]}</h2>
             <p className="market-note">Зоны сетки, не административные районы: достоверных границ районов в выгрузке нет. Показываем до 12 зон с наибольшим числом наблюдаемых предложений в текущем периоде.</p>
             {details.zones.length ? <ul className="market-zone-table" aria-label="Статистика по зонам H3">{details.zones.map(row=><li key={row.h3_index}>
               <div><strong>{row.latitude.toFixed(3)}, {row.longitude.toFixed(3)}</strong><span>{row.h3_index}</span></div><div><strong>{pps(row.median_ppm2)}</strong><span>{formatNum(row.count)} объявл. · {radarDayLabel(row.last_day)}</span></div>
               <button type="button" className="control-button" aria-label={`Открыть область ${row.h3_index} на карте`} onClick={()=>onOpenZone([row.latitude,row.longitude])}><MapPin size={16}/> На карте</button>
             </li>)}</ul>:<p className="market-note">Нет зон с ценами в выбранном окне.</p>}
-          </section>
+          </section>}
         </>:<p className="market-note" role="status">Детальная статистика выбранного города недоступна.</p>}
       </>)}
   </section>;

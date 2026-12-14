@@ -15,11 +15,12 @@ from fastapi import HTTPException
 City = Literal['moscow', 'spb', 'saratov', 'engels']
 LEGACY_CITIES = ('moscow', 'spb', 'saratov')
 ENGELS = 'engels'
+HISTORICAL_ONLY = 'historical_only'
 ENGELS_MODEL_UNAVAILABLE = 'Для Энгельса пока нет проверенной модели оценки.'
 # A versioned, independently verified WGS84 asset only. The official native
 # МСК-64 points and approximate transformations must never be used here.
 ENGELS_BOUNDARY = Path(__file__).with_name('district_boundaries') / 'engels-city.geojson'
-LOCALITY_FIELDS = {'city', 'locality', 'locality_evidence', 'coordinate_evidence'}
+LOCALITY_FIELDS = {'city', 'locality', 'locality_evidence', 'coordinate_evidence', 'observation_scope'}
 EXACT_SETTLEMENT = frozenset({'gar_settlement', 'marketplace_structured_settlement'})
 EXACT_POINT = frozenset({'gar_address_point', 'marketplace_settlement_address_point'})
 
@@ -102,9 +103,21 @@ def _in_ring(ring, x, y):
     return inside
 
 
+def is_historical(row):
+    return row.get('observation_scope') == HISTORICAL_ONLY
+
+
+def engels_historical_row(row):
+    # This aggregate-only import contract deliberately requires the offline
+    # exact settlement/building GAR validation, not a dot or raw address text.
+    return (row.get('city') == ENGELS and is_historical(row)
+            and row.get('locality_evidence') == 'gar_settlement'
+            and str(row.get('locality') or '').strip().casefold() == 'энгельс')
+
+
 def engels_row(row, boundary):
     """Return (confirmed, verified map point). City labels/free-text alone never suffice."""
-    if row.get('city') != ENGELS:
+    if row.get('city') != ENGELS or is_historical(row):
         return False, None
     point = _position(row.get('latitude'), row.get('longitude'))
     evidence = row.get('locality_evidence')
@@ -134,4 +147,4 @@ def engels_row(row, boundary):
 
 def matching_event(row, city):
     value = row.get('city')
-    return value == ENGELS if city == ENGELS else not value or value == city
+    return value == ENGELS and not is_historical(row) if city == ENGELS else not value or value == city

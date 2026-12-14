@@ -15,12 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 from ml_service.api.inference import ModelCityUnavailable, RealEstateInferenceEngine
-from ml_service.api.market_city import ENGELS, engels_enabled, require_market_city, require_model_city
+from ml_service.api.market_city import ENGELS, HISTORICAL_ONLY, engels_enabled, require_market_city, require_model_city
 from ml_service.api.valuation_catalog import _catalog, router as valuation_catalog_router
 from ml_service.api.market_map import Filters, map_layers, router as market_map_router
 from ml_service.api.market_districts import router as market_districts_router
 from ml_service.api.radar_readonly import OFFER_NUMBER, SOURCES, engels_offer_history, router as radar_readonly_router
-from ml_service.api.market_analytics import router as market_analytics_router
+from ml_service.api.market_analytics import _load as _analytics, router as market_analytics_router
 from ml_service.api.research_evidence import router as research_evidence_router
 from ml_service.api.schemas import (
     AnomaliesResponse,
@@ -235,6 +235,7 @@ async def get_h3_layers(
 
 def _engels_model_info():
     rows = ()
+    archive = None
     if engels_enabled():
         try:
             rows = tuple(row for row in _catalog(ENGELS).by_id.values()
@@ -242,9 +243,17 @@ def _engels_model_info():
         except HTTPException as error:
             if error.status_code != 503:
                 raise
+        index = _analytics(ENGELS)
+        archive = index.archive if index and index.archive.price_observations else None
     return MarketOnlyModelInfoResponse(
-        market_supported=bool(rows),
-        map_supported=any(row.latitude is not None and row.longitude is not None for row in rows),
+        market_supported=bool(rows or archive),
+        map_supported=not archive and any(row.latitude is not None and row.longitude is not None for row in rows),
+        archival_market_supported=archive is not None,
+        market_observation_scope=HISTORICAL_ONLY if archive else None,
+        availability_evaluated=False if archive else None,
+        archival_price_observations=archive.price_observations if archive else 0,
+        archival_first_day=archive.first_day if archive else None,
+        archival_last_day=archive.last_day if archive else None,
     )
 
 
@@ -261,7 +270,7 @@ async def get_model_info(
     if city_key is None and engels_enabled():
         capability = _engels_model_info()
         if capability.market_supported:
-            info = info.model_copy(update={'cities': {**(info.cities or {}), ENGELS: capability.model_dump()}})
+            info = info.model_copy(update={'cities': {**(info.cities or {}), ENGELS: capability.model_dump(mode='json')}})
     return info
 
 

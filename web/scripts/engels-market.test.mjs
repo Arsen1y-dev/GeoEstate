@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cityForecastAvailable, cityMapAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
+import { cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
 import { readDashboardRoute, offerIdentity, routeSearch } from '../src/utils/dashboardRoute.ts';
 import { readValuationDraft, writeValuationDraft } from '../src/utils/valuationDraft.ts';
 
@@ -19,6 +19,11 @@ test('Engels retains its own URL, review and capability without inheriting Sarat
   assert.equal(cityForecastAvailable('engels',{cities:{engels:{...auth.cities.engels,trained_city:'engels'}}}),true);
   assert.equal(cityForecastAvailable('saratov',null),true);
   assert.equal(cityMarketAvailable('engels',{cities:{engels:{market_supported:'true'}}}),false);
+  const archive={cities:{engels:{market_supported:true,map_supported:true,forecast_supported:true,trained_city:'engels',market_observation_scope:'historical_only'}}};
+  assert(cityArchiveOnly('engels',archive));
+  assert(cityMarketAvailable('engels',archive));
+  assert(!cityMapAvailable('engels',archive));
+  assert(!cityForecastAvailable('engels',archive));
 });
 
 test('locality match uses town, not similarly named streets or the municipality', () => {

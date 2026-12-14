@@ -5,6 +5,7 @@ Pydantic схемы данных для FastAPI сервиса инференс�
 
 import re
 import urllib.parse
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
@@ -326,4 +327,10 @@ class MarketOnlyModelInfoResponse(BaseModel):
     market_supported: bool = False
     map_supported: bool = False
     districts_supported: Literal[False] = False
+    archival_market_supported: bool = False
+    market_observation_scope: Literal['historical_only'] | None = None
+    availability_evaluated: Literal[False] | None = None
+    archival_price_observations: int = 0
+    archival_first_day: date | None = None
+    archival_last_day: date | None = None
     metrics: Dict[str, Any] = Field(default_factory=dict)

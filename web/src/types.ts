@@ -276,6 +276,11 @@ export interface TopFeatureEntry {
 export interface CityModelSummary {
   trained_city?: string | null;
   market_supported?: boolean;
+  archival_market_supported?: boolean;
+  market_observation_scope?: 'historical_only';
+  archival_price_observations?: number;
+  archival_first_day?: string | null;
+  archival_last_day?: string | null;
   map_supported?: boolean;
   districts_supported?: boolean;
   forecast_supported?: boolean;
@@ -395,16 +400,18 @@ export interface MarketAnalyticsCity {
   observed_days?: number;
   price_observations: number;
   median_ppm2: number | null;
-  latest_offer_count?: number;
+  latest_offer_count?: number | null;
   appeared: number | null;
   withdrawn: number | null;
-  paired_count: number;
-  decreased_count: number;
+  paired_count: number | null;
+  decreased_count: number | null;
   decrease_pct: number | null;
   median_decrease_pct: number | null;
   series: MarketAnalyticsDay[];
 }
 export interface MarketAnalyticsResult {
+  observation_scope?: 'historical_only';
+  availability_evaluated?: boolean;
   start: string | null;
   end: string | null;
   period: number;

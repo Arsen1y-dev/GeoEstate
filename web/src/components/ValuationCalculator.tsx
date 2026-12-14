@@ -11,7 +11,7 @@ import { readValuationDraft, writeValuationDraft } from '../utils/valuationDraft
 import { matchedRadarEstimate } from '../utils/listingReview';
 import { parseRadarBudget, readValuationIntent, writeValuationIntent } from '../utils/valuationIntent';
 import { externalOfferUrl, mapCoordinates } from '../utils/radar';
-import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
 import { cityId, offerIdentity } from '../utils/dashboardRoute';
 import { sameListingAddress } from '../utils/addressSearch';
 import { useGeoEstate } from '../context/GeoEstateContext';
@@ -120,6 +120,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   selectedCity, prefillData, onClearPrefill, onOpenMap, onReturnToOffer, offerRestoreStatus,
 }) => {
   const { actions, meta } = useGeoEstate();
+  const archiveOnly = cityArchiveOnly(selectedCity, meta.modelInfo);
   const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const [intent, setIntent] = useState(readValuationIntent);
@@ -554,7 +555,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
       </dialog>
       <div className="valuation-grid">
         <div className="calc-editor">
-          <div className="panel valuation-buyer-actions" hidden={intent !== 'buy'}>
+          <div className="panel valuation-buyer-actions" hidden={intent !== 'buy' || archiveOnly}>
             <details className="listing-import" name="valuation-buyer-action">
               <summary><Link2 size={16} aria-hidden="true" /> Вставить ссылку на объявление <ChevronDown size={16} aria-hidden="true" /></summary>
               <div className="listing-import-body">

@@ -16,7 +16,8 @@ from ml_service.api.schemas import ModelInfoResponse
 DAY = '2024-06-07T20:30:00Z'  # 8 June in Engels (+04), still 7 June Moscow (+03).
 EARLIER = '2024-06-07T19:00:00Z'  # 7 June locally.
 COLUMNS = ('city', 'source', 'offer_id', 'address', 'url', 'price', 'area_total', 'rooms', 'latitude', 'longitude',
-           'is_closed', 'parsed_at', 'building_year', 'floors_total', 'locality', 'locality_evidence', 'coordinate_evidence')
+           'is_closed', 'parsed_at', 'building_year', 'floors_total', 'locality', 'locality_evidence', 'coordinate_evidence',
+           'observation_scope', 'last_checked_at')
 
 
 def listing(number, city='engels', **values):
@@ -213,3 +214,74 @@ class EngelsMarketContract(TestCase):
         self.assertFalse(response['cities'][0]['available'])
         self.assertIsNone(response['end'])
         self.assertIsNone(response['selected'])
+
+    def test_archived_gar_prices_are_aggregate_only_for_all_historical_statuses(self):
+        legacy = self.legacy_info()
+        live = self.request('market-analytics', city='saratov')
+        tag = dict(locality='Энгельс', locality_evidence='gar_settlement', observation_scope='historical_only')
+        archived = [
+            listing(101, parsed_at=EARLIER, price=3_000_000, is_closed='', **tag),
+            listing(102, parsed_at=EARLIER, price=4_000_000, is_closed=True, **tag),
+            listing(103, parsed_at=EARLIER, price=5_000_000, is_closed=False,
+                    coordinate_evidence='gar_address_point', **tag),
+            listing(104, parsed_at=DAY, price=5_000_000, is_closed='', **tag),
+            listing(105, parsed_at='', price=5_000_000, last_checked_at=DAY, **tag),
+            listing(106, parsed_at='2999-12-31T12:00:00Z', price=5_000_000, **tag),
+            listing(107, parsed_at=DAY, price=0, **tag),
+            listing(108, parsed_at=DAY, price=7_000_000, **{**tag, 'locality_evidence':'marketplace_structured_settlement'}),
+            listing(109, parsed_at=DAY, price=7_000_000, **{**tag, 'locality':'Энгельсский район'}),
+        ]
+        self.write_rows('engels', archived)
+        self.write_events([event(101, 2_500_000), event(102, None, is_closed=True)])
+        info = self.request('model-info')
+        self.assertEqual(self.client.get('/api/v1/model-info').json()['cities']['engels'], info)
+        self.assertEqual(self.request('model-info', city='saratov'), legacy.model_dump())
+        self.assertEqual((info['market_supported'], info['archival_market_supported'], info['forecast_supported'],
+                          info['map_supported'], info['availability_evaluated']), (True, True, False, False, False))
+        self.assertEqual((info['archival_price_observations'], info['archival_first_day'], info['archival_last_day']),
+                         (4, '2024-06-07', '2024-06-08'))
+        report = self.request('market-analytics')
+        self.assertEqual(report['observation_scope'], 'historical_only')
+        self.assertFalse(report['availability_evaluated'])
+        self.assertEqual(self.request('market-analytics', city='saratov'), live)
+        stats, = report['cities']
+        self.assertEqual((stats['price_observations'], stats['unique_offers'], stats['observed_days']), (4, 4, 2))
+        self.assertEqual([(r['day'],r['count'],r['median_ppm2']) for r in stats['series'] if r['covered']],
+                         [('2024-06-07', 3, 100000.0), ('2024-06-08', 1, None)])
+        for metric in ('latest_offer_count', 'appeared', 'withdrawn', 'paired_count', 'decreased_count',
+                       'decrease_pct', 'median_decrease_pct'):
+            self.assertIsNone(stats[metric])
+        self.assertTrue(all(d['appeared'] is None and d['withdrawn'] is None for d in stats['series']))
+        self.assertEqual(report['selected']['distribution_count'], 4)
+        self.assertEqual(report['selected']['zones'], [])
+        self.assertNotIn('Тестовая улица', json.dumps(report, ensure_ascii=False))
+        self.assertNotIn('realty.yandex', json.dumps(report, ensure_ascii=False))
+        self.assertEqual(self.request('market-map/layers')['features'], [])
+        self.assertEqual(self.request('offer-radar/observations', offers=['yandex:101','yandex:102'])['items'], [])
+        self.request('offer-radar/yandex/101', 404)
+        self.request('price-history/101', 404)
+        self.request('valuation-catalog/listing', 404, url=archived[0]['url'])
+        self.assertEqual(self.request('valuation-catalog/building', address=archived[2]['address']), {})
+        with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):
+            self.assertFalse(self.request('model-info')['archival_market_supported'])
+            self.assertNotIn('engels', self.client.get('/api/v1/model-info').json()['cities'])
+            self.request('market-analytics', 503)
+
+    def test_archive_uses_capture_window_deduplicates_and_does_not_change_live_key(self):
+        tag = dict(locality='Энгельс', locality_evidence='gar_settlement', observation_scope='historical_only')
+        self.write_rows('engels', self.data + [
+            listing(10, price=100, parsed_at=DAY, is_closed=True, **tag),
+            listing(101, price=2_000_000, parsed_at='2024-06-06T15:00:00Z', **tag),
+            listing(101, price=3_000_000, parsed_at='2024-06-06T16:00:00Z', **tag),
+            listing(101, price=3_000_000, parsed_at='2024-06-06T16:00:00Z', **tag),
+            listing(102, price=4_000_000, parsed_at='2024-06-06T16:00:00Z', **tag),
+            listing(102, price=5_000_000, parsed_at='2024-06-06T16:00:00Z', **tag),
+            listing(103, price=5_000_000, parsed_at='2024-06-26T16:00:00Z', **tag),
+        ])
+        self.write_events([event(10, 100, is_closed=True, observation_scope='historical_only')])
+        self.assertEqual(self.request('market-analytics', period=7)['cities'][0]['price_observations'], 1)
+        full = self.request('market-analytics', period=30)['cities'][0]
+        self.assertEqual((full['price_observations'], full['unique_offers']), (3, 3))
+        self.assertEqual(self.request('valuation-catalog/listing', url=self.data[0]['url'])['price'], 3_000_000)
+        fav, = self.request('offer-radar/observations', offers='yandex:10')['items']
+        self.assertEqual((fav['status'], fav['latest_price']), ('observed', 3_000_000))
