@@ -70,6 +70,10 @@ jobs:
         run: python -m unittest -v tests.test_airflow_data_quality tests.test_airflow_ops_summary
       - name: Engels market, boundary and model isolation fixtures
         run: python -m unittest -v tests.test_engels_market tests.test_engels_native tests.test_inference_city_scope
+      - name: Local LLM sample privacy and scoring contract
+        run: python -m unittest -v tests.test_listing_llm_quality
+      - name: Federal address registry matching fixtures
+        run: python -m unittest discover -s pipeline/engels_archive -p 'test_*.py' -v
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
