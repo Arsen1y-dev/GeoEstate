@@ -1,3 +1,5 @@
+import os
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
 from pathlib import Path
@@ -182,3 +184,106 @@ class MarketAnalyticsTests(TestCase):
         self.assertEqual(json.loads(current)['end'], '2026-12-12')
         analytics._cache.clear()
         self.assertEqual(current, self.body())
+
+    def enable_disk(self):
+        cache = self.data.parent / 'analytics-cache'
+        p = patch.dict(os.environ, {'GEOESTATE_ANALYTICS_CACHE_DIR': str(cache)})
+        p.start()
+        self.addCleanup(p.stop)
+        return cache
+
+    def test_disk_snapshot_restores_and_advances_complete_append_on_restart(self):
+        self.enable_disk()
+        raw, prices = self.baseline()
+        expected = [self.body(n) for n in (7, 30, 90)]
+        f = analytics.analytics_snapshot.cache_file('moscow', self.data)
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        stamp = f.stat().st_mtime_ns
+        analytics._cache.clear()
+        with patch.object(analytics.MarketAnalytics, '__init__', side_effect=AssertionError('reparsed CSV')) as full:
+            self.assertEqual(expected, [self.body(n) for n in (7, 30, 90)])
+            full.assert_not_called()
+        self.append(raw, (1, 6e6, False, 14))
+        self.append(prices, (3, 8e6, False, 9))
+        analytics._cache.clear()
+        with patch.object(analytics.MarketAnalytics, '__init__', side_effect=AssertionError('reparsed CSV')) as full:
+            fast = [self.body(n) for n in (7, 30, 90)]
+            full.assert_not_called()
+        self.assertEqual(stamp, f.stat().st_mtime_ns)
+        analytics._cache.clear()
+        with patch.dict(os.environ, {'GEOESTATE_ANALYTICS_CACHE_DIR': ''}):
+            self.assertEqual(fast, [self.body(n) for n in (7, 30, 90)])
+            self.assertEqual(json.loads(fast[0])['end'], '2026-12-14')
+
+    def test_disk_snapshot_falls_back_on_corruption_rewrite_or_csv_replace(self):
+        self.enable_disk()
+        raw, _ = self.baseline()
+        expected = self.body()
+        f = analytics.analytics_snapshot.cache_file('moscow', self.data)
+        for corruption in ('truncate', 'digest', 'version', 'symlink', 'permissions',
+                           'same_inode_log_rewrite', 'replaced_log', 'partial_tail', 'csv_replace'):
+            with self.subTest(corruption=corruption):
+                current = f.read_bytes()
+                if corruption == 'truncate':
+                    f.write_bytes(current[:-5])
+                elif corruption == 'digest':
+                    f.write_bytes(b'0' + current[1:])
+                elif corruption == 'version':
+                    snap = analytics.analytics_snapshot
+                    with patch.object(snap, 'algorithm', return_value='obsolete'):
+                        analytics._cache.clear()
+                        self.body()
+                elif corruption == 'symlink':
+                    target = f.with_suffix('.other')
+                    f.rename(target)
+                    f.symlink_to(target)
+                elif corruption == 'permissions':
+                    f.chmod(0o644)
+                elif corruption == 'same_inode_log_rewrite':
+                    raw.write_bytes(raw.read_bytes().replace(b'7000000', b'6000000'))
+                    self.append(raw, (1, 6e6, False, 10))
+                elif corruption == 'replaced_log':
+                    fresh = raw.with_suffix('.other')
+                    self.append(fresh, (2, 9e6, False, 11))
+                    fresh.replace(raw)
+                elif corruption == 'partial_tail':
+                    with raw.open('ab') as stream:
+                        stream.write(b'{"source":"yandex","offer_id":"1",')
+                elif corruption == 'csv_replace':
+                    self.entries('moscow', [('yandex', 2, 50, 0, 55.74, 37.48, '',
+                        '2026-12-02T10:00:00Z', '', '', 0, 8e6)])
+                analytics._cache.clear()
+                with patch.object(analytics, "MarketAnalytics", wraps=analytics.MarketAnalytics) as full:
+                    actual = self.body()
+                    full.assert_called_once()
+                if corruption in ('truncate', 'digest', 'version', 'symlink', 'permissions'):
+                    self.assertEqual(expected, actual)
+
+    def test_disk_snapshot_atomic_readers_and_writers(self):
+        cache = self.enable_disk()
+        snap = analytics.analytics_snapshot
+        f = cache / 'moscow.index'
+        variants = [(str(i), [[str(i), j] for j in range(2200)]) for i in range(4)]
+        snap.store(f, *variants[0], lambda: True)
+
+        def read():
+            state = snap.restore(f, lambda header, chunks: (header, [row for chunk in chunks for row in chunk]))
+            self.assertIn(state, variants)
+
+        def write(state):
+            snap.store(f, *state, lambda: True)
+            read()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(write, variant) for variant in variants for _ in range(2)]
+            futures += [pool.submit(read) for _ in range(16)]
+            for future in futures:
+                future.result()
+        self.assertEqual(list(cache.iterdir()), [f])
+        snap.store(f, 'wrong epoch', [], lambda: False)
+        read()
+
+    def test_disk_snapshot_is_opt_in_and_refuses_data_root(self):
+        for setting in ('', str(self.data / 'cache'), 'relative'):
+            with patch.dict(os.environ, {'GEOESTATE_ANALYTICS_CACHE_DIR': setting}):
+                self.assertIsNone(analytics.analytics_snapshot.cache_file('moscow', self.data))

@@ -17,6 +17,7 @@ from threading import Lock
 import h3
 from fastapi import APIRouter, HTTPException, Query
 
+from . import analytics_snapshot
 from .market_map import BBOX, _signature
 from .radar_readonly import _events, _identity, _market_day, _rows
 from .valuation_catalog import City, _number, _parse_observed_at, _status
@@ -292,6 +293,61 @@ def _advance(previous, logs, signature):
     return value, tuple(checkpoints)
 
 
+def _restore_snapshot(f, city, paths, signatures):
+    def decode(payload, chunks):
+        algorithm, stored_city, csv_digest, old, encoded_digests, first, last = payload
+        if algorithm != analytics_snapshot.algorithm() or stored_city != city:
+            return None
+        saved = tuple(bytes.fromhex(digest) if digest is not None else None for digest in encoded_digests)
+        old = tuple(tuple(sig) if sig is not None else None for sig in old)
+        if len(old) != len(paths) or len(saved) != len(paths) - 1 or old[0] != signatures[0]:
+            return None
+        if analytics_snapshot.content_digest(paths[0]).hex() != csv_digest:
+            return None
+        for path, before, now, digest in zip(paths[1:], old[1:], signatures[1:], saved):
+            if before == now and _checkpoint(path, now) != digest:
+                return None
+        value = MarketAnalytics.__new__(MarketAnalytics)
+        value.city, value.cached = city, {}
+        value.first_day = date.fromisoformat(first) if first else None
+        value.last_day = date.fromisoformat(last) if last else None
+        value.offers = {
+            (source, key): Offer(area, cell, captured, earliest, events, set(conflicts))
+            for rows in chunks
+            for source, key, area, cell, captured, earliest, events, conflicts in rows
+        }
+        return old, value, saved
+
+    try:
+        snapshot = analytics_snapshot.restore(f, decode)
+        if snapshot is None:
+            return None
+        old, value, saved = snapshot
+        if old == signatures:
+            return value, saved
+        return _advance(snapshot, paths[1:], signatures)
+    except (OSError, ValueError, TypeError, IndexError, UnicodeError):
+        return None
+
+
+def _store_snapshot(f, value, paths, signatures, checkpoints):
+    if any(sig is not None and digest is None for sig, digest in zip(signatures[1:], checkpoints)):
+        return
+    try:
+        payload = (
+            analytics_snapshot.algorithm(), value.city, analytics_snapshot.content_digest(paths[0]).hex(),
+            signatures, [digest.hex() if digest is not None else None for digest in checkpoints],
+            value.first_day.isoformat() if value.first_day else None,
+            value.last_day.isoformat() if value.last_day else None,
+        )
+        rows = ((source, key, row.area, row.cell, row.captured, row.first, row.events, sorted(row.conflicts))
+                for (source, key), row in value.offers.items())
+        analytics_snapshot.store(f, payload, rows, lambda: signatures == tuple(_signature(path) for path in paths))
+    except OSError:
+        pass
+
+
+
 def _load(city):
     collection = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
@@ -306,7 +362,13 @@ def _load(city):
                 previous = _cache.get(city)
                 if previous and previous[0] == signature:
                     return previous[1]
+                try:
+                    snapshot = analytics_snapshot.cache_file(city, ROOT)
+                except (OSError, RuntimeError, ValueError):
+                    snapshot = None
                 updated = _advance(previous, logs, signature) if previous else None
+                if not updated and not previous and snapshot:
+                    updated = _restore_snapshot(snapshot, city, paths, signature)
                 if updated:
                     value, checkpoints = updated
                 else:
@@ -314,6 +376,10 @@ def _load(city):
                     checkpoints = tuple(_checkpoint(p, sig) for p, sig in zip(logs, signature[1:]))
                 if signature != tuple(_signature(path) for path in paths):
                     continue  # Do not publish a prefix or CSV from a different epoch.
+                if not updated and snapshot:
+                    _store_snapshot(snapshot, value, paths, signature, checkpoints)
+                    if signature != tuple(_signature(path) for path in paths):
+                        continue
                 _cache[city] = (signature, value, checkpoints)
                 return value
             except FileNotFoundError:
