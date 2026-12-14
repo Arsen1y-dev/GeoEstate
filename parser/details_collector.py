@@ -25,7 +25,8 @@ import pandas as pd
 
 from parser.audit_inspector import AuditInspector
 from parser.chrome_driver import create_driver
-from parser.config import CITIES_CONFIG, CityConfig, ParserSettings
+from parser.city_scope import conflicts_with_saratov
+from parser.config import CITIES_CONFIG, PREVIEW_CITIES_CONFIG, CityConfig, ParserSettings
 from parser.extractors.avito import (
     AVITO_CAPTCHA_BODY_MARKERS,
     AVITO_RELOAD_DELAY_SEC,
@@ -275,6 +276,8 @@ class DetailsCollector:
         strict_region: bool = True,
         avito_max_reloads: int = AVITO_RELOAD_MAX_RETRIES,
     ):
+        if city_config.slug in PREVIEW_CITIES_CONFIG:
+            raise ValueError(f"{city_config.slug}: сбор отключён до проверки границ и источника")
         self.city_config = city_config
         self.settings = settings or ParserSettings()
         self.source_filter = source_filter or "all"
@@ -532,7 +535,12 @@ class DetailsCollector:
         )
         return pending
 
+    def _explicit_city_conflict(self, offer: RealEstateOffer) -> bool:
+        return self.city_config.slug == "saratov" and conflicts_with_saratov(offer.address, offer.url)
+
     def _is_within_region(self, offer: RealEstateOffer) -> bool:
+        if self.city_config.slug in PREVIEW_CITIES_CONFIG or self._explicit_city_conflict(offer):
+            return False
         if not self.strict_region or offer.latitude is None or offer.longitude is None:
             return True
         bounds = CITY_GEO_BOUNDS.get(self.city_config.slug)
@@ -885,7 +893,7 @@ class DetailsCollector:
                             offer = extractor.extract(driver, url)
 
                         if offer:
-                            if offer.area_total is None and offer.page_specs_count == 0:
+                            if offer.area_total is None and offer.page_specs_count == 0 and not self._explicit_city_conflict(offer):
                                 closed_skipped_count += 1
                                 with open(self.closed_skipped_file, "a", encoding="utf-8") as f_cl:
                                     f_cl.write(json.dumps({"source": source, "offer_id": offer.offer_id, "url": url, "reason": "empty_or_closed"}, ensure_ascii=False) + "\n")

@@ -192,9 +192,8 @@ def generate_spb_segments() -> List[str]:
 
 
 def generate_saratov_segments() -> List[str]:
-    """Генерирует поисковую матрицу сегментов по Саратову и Энгельсу (полный охват ~8-10k)."""
+    """Генерирует сегменты Саратова, без отдельного каталога Энгельса."""
     base_sar = "https://realty.yandex.ru/saratov/kupit/kvartira"
-    base_eng = "https://realty.yandex.ru/engels/kupit/kvartira"
     segments: List[str] = []
 
     # 1. Саратов: комнатность
@@ -215,13 +214,7 @@ def generate_saratov_segments() -> List[str]:
     for price in SARATOV_PRICE_BRACKETS:
         segments.append(f"{base_sar}/?{price}")
 
-    # 5. Энгельс (пригород/агломерация)
-    for room in ROOM_TYPES:
-        segments.append(f"{base_eng}/{room}/")
-    for price in SARATOV_PRICE_BRACKETS:
-        segments.append(f"{base_eng}/?{price}")
-
-    # 6. Сортировки
+    # 5. Сортировки
     for sort_val in ["DATE_DESC", "PRICE_ASC", "PRICE_DESC"]:
         segments.append(f"{base_sar}/?sort={sort_val}")
 

@@ -68,6 +68,23 @@ CITIES_CONFIG: Dict[str, CityConfig] = {
 }
 
 
+# Registration is not activation: live collectors/discovery and actuality keep
+# using CITIES_CONFIG. Preview cities have no source URLs or scheduled cursors.
+@dataclass(frozen=True)
+class PreviewCityConfig:
+    """Catalog metadata only: unlike CityConfig this creates no data directory."""
+
+    name: str
+    slug: str
+    center_lat: float
+    center_lng: float
+
+
+PREVIEW_CITIES_CONFIG: Dict[str, PreviewCityConfig] = {
+    "engels": PreviewCityConfig(name="Энгельс", slug="engels", center_lat=51.4985, center_lng=46.1214),
+}
+
+
 @dataclass
 class ParserSettings:
     headless: bool = False

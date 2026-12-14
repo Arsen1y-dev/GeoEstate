@@ -144,6 +144,15 @@ def check_single_offer_actuality(**kwargs: Any) -> Dict[str, Any]:
         logger.debug("parser.actuality_checker недоступен (%s); используется httpx fallback", exc)
         return _http_fallback_check_single_offer(**kwargs)
 
+
+class ModelCityUnavailable(ValueError):
+    """A recognized city cannot use another city's forecast, even during startup."""
+
+    def __init__(self, city: str):
+        self.city = city
+        super().__init__(f"Для города {city} нет готовой модели оценки.")
+
+
 TARGET_CITIES: Tuple[str, ...] = ("moscow", "spb", "saratov")
 
 CITY_CONFIG: Dict[str, Dict[str, Any]] = {
@@ -632,8 +641,8 @@ class RealEstateInferenceEngine:
         self, city: Optional[str]
     ) -> Tuple[str, cb.CatBoostRegressor, shap.TreeExplainer, SpatialMetricsEngine, Dict[str, Any]]:
         city_key = _normalize_city(city)
-        if city_key not in self.models:
-            city_key = "moscow" if "moscow" in self.models else next(iter(self.models))
+        if city_key not in self.models or city_key not in self.explainers or city_key not in self.spatial_engines:
+            raise ModelCityUnavailable(city_key)
         return (
             city_key,
             self.models[city_key],
