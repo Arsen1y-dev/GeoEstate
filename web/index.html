@@ -8,8 +8,14 @@
     <title>GeoEstate — оценка квартир и карта рынка</title>
     <link rel="icon" type="image/svg+xml" href="/geoestate.svg" />
   </head>
-  <body class="antialiased font-sans selection:bg-brand-700 selection:text-white transition-colors duration-200">
-    <div id="root"></div>
+  <body class="antialiased font-sans selection:bg-brand-700 selection:text-white">
+    <div id="root">
+      <main style="padding: 24px; font: 16px system-ui, sans-serif">
+        <h1>GeoEstate</h1>
+        <p role="status">Загружаем интерфейс… Если он не открылся, <a href="./">обновите страницу</a>.</p>
+        <noscript>Для работы GeoEstate нужен JavaScript.</noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

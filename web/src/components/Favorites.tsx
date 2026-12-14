@@ -1,0 +1,254 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Calculator, GitCompare, MapPin, Trash2 } from 'lucide-react';
+import { fetchSavedOfferObservations } from '../api';
+import type { Estimate, RadarOffer, SavedOfferObservation } from '../types';
+import { useFavoriteOffers, setOfferFavorite, undoFavoriteOffer, type FavoriteOffer } from '../utils/favoriteOffers';
+import { useFavoriteEstimates, setEstimateFavorite, undoFavoriteEstimate, type FavoriteEstimate } from '../utils/favoriteEstimates';
+import { externalOfferUrl, mapCoordinates, offerKey, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
+import { formatDecimal, formatRub } from '../utils/format';
+import { observationDate } from '../utils/valuationPresentation';
+import { CITY_NAMES } from '../utils/marketSections';
+import './market-sections.css';
+
+import { isSameOffer, type OfferTrail } from '../utils/dashboardRoute';
+import { useGeoEstate } from '../context/GeoEstateContext';
+import { favoritePosition, restoreFavoriteOrder, type FavoritePosition } from '../utils/favoriteOrder';
+import { FavoriteComparison, type CompareRow } from './FavoriteComparison';
+
+interface FavoritesProps { visible: boolean; returnTrail?: OfferTrail; onRestore: (estimate: Estimate) => void; onMap: (offer: RadarOffer) => void }
+type Observed = { state:'loading'|'ready'|'error'; byKey:Record<string,SavedOfferObservation>; failed: Set<string> };
+const emptyObservations: Observed = { state:'ready', byKey:{}, failed: new Set<string>() };
+const MAX_COMPARE = 4;
+const UNDO_MS = 8500;
+type RemovedFavorite = {
+  key: string; expires: number; position: FavoritePosition; comparisonIndex: number;
+} & ({ kind:'offer'; entry:FavoriteOffer } | { kind:'estimate'; entry:FavoriteEstimate });
+
+function PriceTracking({ offer, status, item, failed }: { offer: RadarOffer; status: Observed['state']; item?: SavedOfferObservation; failed: boolean }) {
+  if (status === 'loading') return <p className="market-note" role="status">Читаем локальные наблюдения цены…</p>;
+  if (failed || status === 'error') return <p className="market-note">Не удалось прочитать наблюдения. Сохранённая цена не изменена.</p>;
+  if (!item || item.latest_price == null || !item.price_observed_at) return <p className="market-note">В локальной истории нет подтверждённой даты цены. Сохранённая цена не изменена.</p>;
+  const shownDate = radarTimestampLabel(item.price_observed_at, offer.city ?? 'moscow');
+  const savedStamp = offer.price_observed_at;
+  const currentStamp = Date.parse(item.price_observed_at);
+  const savedInstant = savedStamp ? Date.parse(savedStamp) : NaN;
+  const difference = item.latest_price - offer.actual_price;
+  const newer = Number.isFinite(savedInstant) && Number.isFinite(currentStamp) && currentStamp > savedInstant;
+  return <div className="favorite-observation">
+    <p>Последняя записанная цена: <strong>{formatRub(item.latest_price)}</strong>{shownDate ? ` · ${shownDate}` : ''}</p>
+    {!Number.isFinite(savedInstant) ? <p className="market-note">У сохранённой цены нет подтверждённой даты для сопоставления.</p>
+      : newer ? <p className="market-note">{difference === 0 ? 'Более поздняя запись подтвердила ту же цену.' : `Изменение: ${difference > 0 ? '+' : '−'}${formatRub(Math.abs(difference))} относительно сохранённой цены.`}</p>
+      : <p className="market-note">Более поздней записи цены нет.</p>}
+    {item.status==='withdrawn' && <p className="market-note">Есть запись о снятии объявления. Это не подтверждает сделку.</p>}
+  </div>;
+}
+
+export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesProps) {
+  const offers = useFavoriteOffers(), estimates = useFavoriteEstimates();
+  const { actions: { setActiveTab } } = useGeoEstate();
+  const currentOffers = useRef(offers);
+  currentOffers.current = offers;
+  const returnRow = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!visible || !returnTrail) return;
+    const frame = requestAnimationFrame(() => {
+      if (returnRow.current) {
+        returnRow.current.focus({ preventScroll: true });
+        returnRow.current.scrollIntoView({ block: 'nearest' });
+      } else if (returnTrail.scroll != null) window.scrollTo(0, returnTrail.scroll);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible, returnTrail]);
+  const [picked,setPicked] = useState<string[]>([]);
+  const [removed, setRemoved] = useState<RemovedFavorite[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const undoButtons = useRef(new Map<string, HTMLButtonElement>());
+  const pendingUndoFocus = useRef<string>(null);
+  const rowsByKey = useRef(new Map<string, HTMLLIElement>());
+  const comparisonOrder = useRef<string[]>([]);
+  const removalOrder = useRef<Record<'offer' | 'estimate', string[]>>({ offer:[], estimate:[] });
+  const emptyActions = (kind: 'offer' | 'estimate') => kind === 'offer'
+    ? <button type="button" className="control-button" onClick={() => setActiveTab('anomalies')}>Открыть радар</button>
+    : <button type="button" className="control-button" onClick={() => setActiveTab('calculator')}>Оценить квартиру</button>;
+  useEffect(() => {
+    if (!visible) setCompareOpen(false);
+  }, [visible]);
+  useEffect(() => {
+    const next = Math.min(...removed.map(row => row.expires));
+    if (!Number.isFinite(next)) return;
+    if (pendingUndoFocus.current) {
+      undoButtons.current.get(pendingUndoFocus.current)?.focus({ preventScroll: true });
+      pendingUndoFocus.current = null;
+    }
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      if (removed.some(row => row.expires <= now && undoButtons.current.get(row.key) === document.activeElement)) {
+        (compareButton.current ?? section.current)?.focus({ preventScroll: true });
+      }
+      setRemoved(before => before.filter(row => row.expires > now));
+    }, Math.max(0, next - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [removed]);
+  const [tracking,setTracking]=useState<Observed>(emptyObservations);
+  const [refresh,setRefresh]=useState(0);
+  useEffect(() => {
+    const offers = currentOffers.current;
+    if (!visible || !offers.length) { setTracking(emptyObservations); return; }
+    const cities = new Map<string,string[]>();
+    for (const entry of offers) {
+      const city = entry.offer.city;
+      if (!city || !entry.offer.source) continue;
+      const keys = cities.get(city) ?? [];
+      keys.push(`${entry.offer.source}:${entry.offer.offer_id}`);
+      cities.set(city, keys);
+    }
+    const jobs = [...cities].flatMap(([city,keys])=>Array.from({ length: Math.ceil(keys.length/50) }, (_,i)=>({city,keys:keys.slice(i*50,i*50+50)})));
+    const controller = new AbortController();
+    const timer=window.setTimeout(()=>{controller.abort();setTracking({state:'error',byKey:{},failed:new Set()});},44000);
+    setTracking({state:'loading',byKey:{},failed:new Set()});
+    void Promise.allSettled(jobs.map(job=>fetchSavedOfferObservations(job.city,job.keys,controller.signal))).then(results=>{
+      if (controller.signal.aborted) return;
+      const failed=new Set<string>(); const byKey: Record<string,SavedOfferObservation>={};
+      results.forEach((value,i)=>{
+        const {city,keys}=jobs[i];
+        if (value.status==='rejected') keys.forEach(key=>failed.add(`${city}:${key}`));
+        else value.value.forEach(row=>{ byKey[offerKey(row,city)]=row; });
+      });
+      setTracking({state:'ready',byKey,failed});
+    }).finally(()=>window.clearTimeout(timer));
+    return ()=>{ controller.abort();window.clearTimeout(timer);};
+  // Observations are fetched upon opening the view or retrying, not when
+  // comparing, removing or undoing locally saved items.
+  },[visible,refresh]);
+
+  const allRows = useMemo<CompareRow[]>(()=>[
+    ...offers.map(({key,offer})=>({key:`offer:${key}`,label:offer.address,city:offer.city??'',rooms:offer.rooms,area:offer.area_total,
+      price:offer.actual_price,type:'offer' as const,source:SOURCE_NAMES[offer.source??''],day:radarTimestampLabel(offer.price_observed_at,offer.city??'moscow'),recorded:tracking.byKey[key]?.latest_price})),
+    ...estimates.map(({key,estimate})=>({key:`estimate:${key}`,label:estimate.label,city:estimate.input.city??'',rooms:estimate.input.rooms,area:estimate.input.area_total,
+      price:estimate.prediction.predicted_price,type:'estimate' as const,day:observationDate(estimate.savedAt),seller:estimate.price})),
+  ],[offers,estimates,tracking.byKey]);
+  const comparison=picked.flatMap(key=>allRows.find(row=>row.key===key)??[]);
+  useEffect(() => { if (comparison.length < 2) setCompareOpen(false); }, [comparison.length]);
+  const toggle=(key:string)=>setPicked(before=>{
+    const active = before.filter(candidate => allRows.some(row => row.key === candidate));
+    return active.includes(key) ? active.filter(value=>value!==key) : active.length < MAX_COMPARE ? [...active,key] : active;
+  });
+  const removeFavorite = (entry: FavoriteOffer | FavoriteEstimate) => {
+    const kind = 'offer' in entry ? 'offer' : 'estimate';
+    const key = `${kind}:${entry.key}`;
+    const rows = kind === 'offer' ? offers : estimates;
+    if (!removed.some(row => row.kind === kind)) removalOrder.current[kind] = rows.map(row => row.key);
+    const comparisonIndex = picked.indexOf(key);
+    if (comparisonIndex >= 0 && !removed.some(row => row.comparisonIndex >= 0)) comparisonOrder.current = picked;
+    const common = { key, expires: Date.now() + UNDO_MS, comparisonIndex };
+    if ('offer' in entry) {
+      const position = favoritePosition(offers, entry.key);
+      setRemoved(previous => [...previous.filter(row => row.key !== key), { ...common, position, kind:'offer', entry }]);
+      setOfferFavorite(entry.offer, entry.offer.city ?? '', false);
+    } else {
+      const position = favoritePosition(estimates, entry.key);
+      setRemoved(previous => [...previous.filter(row => row.key !== key), { ...common, position, kind:'estimate', entry }]);
+      setEstimateFavorite(entry.estimate, false);
+    }
+    setPicked(before => before.filter(value => value !== key));
+    pendingUndoFocus.current = key;
+  };
+  const undo = (row: RemovedFavorite) => {
+    const order = removalOrder.current[row.kind];
+    if (row.kind === 'offer') undoFavoriteOffer(row.entry, order.includes(row.entry.key) ? favoritePosition(offers,row.entry.key,order) : row.position);
+    else undoFavoriteEstimate(row.entry, order.includes(row.entry.key) ? favoritePosition(estimates,row.entry.key,order) : row.position);
+    setRemoved(previous => previous.filter(item => item.key !== row.key));
+    if (row.comparisonIndex >= 0) {
+      const original = comparisonOrder.current;
+      setPicked(before => {
+        if (before.includes(row.key) || before.length >= MAX_COMPARE) return before;
+        const current = before.map(key => ({ key }));
+        const position = original.includes(row.key) ? favoritePosition(current,row.key,original) : { index:row.comparisonIndex };
+        return restoreFavoriteOrder(current,{ key:row.key },position).map(item => item.key);
+      });
+    }
+    requestAnimationFrame(() => {
+      const restored = rowsByKey.current.get(row.key);
+      (restored ?? section.current)?.focus({ preventScroll:true });
+      restored?.scrollIntoView({ block:'nearest' });
+    });
+  };
+  const setRow = (key: string, node: HTMLLIElement | null) => {
+    if (node) rowsByKey.current.set(key, node);
+    else rowsByKey.current.delete(key);
+  };
+  const closeCompare = (clear = false) => {
+    setCompareOpen(false);
+    if (clear) setPicked([]);
+    requestAnimationFrame(() => { (compareButton.current ?? section.current)?.focus({ preventScroll: true }); });
+  };
+  const rowCheckbox=(key:string,label:string)=> <label className="favorite-compare-check">
+    <input type="checkbox" checked={picked.includes(key)} disabled={!picked.includes(key)&&comparison.length>=MAX_COMPARE} onChange={()=>toggle(key)} aria-label={`В сравнении: ${label}`} /> В сравнении</label>;
+  const noItems = !offers.length && !estimates.length;
+  return <section ref={section} tabIndex={-1} className="workspace-width screen favorite-screen"
+    data-favorite-dock={comparison.length >= 2 || removed.length > 0} aria-labelledby="favorite-title">
+    <header className="screen-heading"><div><h1 id="favorite-title">Избранное</h1><p>Объявления и оценки сохранены на этом устройстве. Новые записи цены показываются отдельно от сохранённой.</p></div></header>
+    {noItems ? <section className="market-section favorite-empty">
+      <h2>Пока ничего не сохранено</h2>
+      <p className="market-note">Сохраните объявление в радаре или добавьте оценку после расчёта.</p>
+      <div className="favorite-actions">{emptyActions('offer')}{emptyActions('estimate')}</div>
+    </section> : <>
+    <section className="market-section" aria-labelledby="favorite-offers-title"><div className="favorite-list-head"><h2 id="favorite-offers-title">Сохранённые объявления</h2>
+      {offers.length>0&&(tracking.failed.size>0||tracking.state==='error')&&<button type="button" className="link-action" onClick={()=>setRefresh(i=>i+1)}>Повторить чтение цен</button>}</div>
+      {!offers.length?<div className="favorite-actions">{emptyActions('offer')}</div>:
+        <ul className="favorite-list">{offers.map(entry=>{
+          const { key, offer, savedAt } = entry;
+          const link=externalOfferUrl(offer.url), city=offer.city??'moscow';
+          const wasRequested = returnTrail && isSameOffer(offer, returnTrail.offer, city);
+          return <li key={key} data-testid="favorite-offer" data-offer-id={offer.offer_id} data-source={offer.source}
+            data-city={city} ref={node => { setRow(`offer:${key}`,node); if (wasRequested) returnRow.current = node; }} tabIndex={-1}>
+            <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{CITY_NAMES[city]} · {offer.rooms===0?'Студия':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p></div>
+              <div><p className="market-note">Сохранённая цена предложения</p><strong>{formatRub(offer.actual_price)}</strong><p className="market-note">Сохранено {observationDate(savedAt)}</p></div></div>
+            <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)}/>
+            <div className="favorite-actions">{rowCheckbox(`offer:${key}`,offer.address)}
+              {mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
+              {link&&<a href={link} target="_blank" rel="noopener noreferrer" className="link-action">На площадку <ArrowUpRight size={15}/></a>}
+              <button type="button" className="control-button favorite-remove" onClick={()=>removeFavorite(entry)} aria-label={`Удалить объявление: ${offer.address}`}><Trash2 size={16}/> Удалить</button>
+            </div>
+          </li>;
+        })}</ul>}
+      {offers.length>0&&<p className="market-note">Это только уже записанная история. Новые проверки на площадках не запускаются.</p>}
+    </section>
+    <section className="market-section" aria-labelledby="favorite-estimates-title"><h2 id="favorite-estimates-title">Сохранённые оценки</h2>
+      {!estimates.length?<div className="favorite-actions">{emptyActions('estimate')}</div>:
+        <ul className="favorite-list">{estimates.map(entry=>{ const { key, estimate } = entry; return <li key={key} data-testid="favorite-estimate"
+          tabIndex={-1} ref={node => setRow(`estimate:${key}`,node)}>
+          <div className="favorite-main-info"><div><h3>{estimate.label}</h3><p className="market-note">{CITY_NAMES[estimate.input.city??'']} · {estimate.input.rooms===0?'Студия':`${estimate.input.rooms} комн.`} · {formatDecimal(estimate.input.area_total)} м²</p></div>
+            <div><p className="market-note">Оценка модели</p><strong>{formatRub(estimate.prediction.predicted_price)}</strong>
+              {estimate.price != null && estimate.price > 0 && <p className="market-note">Цена продавца: {formatRub(estimate.price)}</p>}
+              <p className="market-note">Рассчитано {observationDate(estimate.savedAt)}</p></div></div>
+          <div className="favorite-actions">{rowCheckbox(`estimate:${key}`,estimate.label)}
+            <button type="button" className="control-button" onClick={()=>onRestore(estimate)}><Calculator size={16}/> Восстановить оценку</button>
+            <button type="button" className="control-button favorite-remove" aria-label={`Удалить оценку: ${estimate.label}`} onClick={()=>removeFavorite(entry)}><Trash2 size={16}/> Удалить</button>
+          </div>
+        </li>;})}</ul>}
+    </section>
+    </>}
+    {!noItems && <p className="market-note favorite-compare-help">Выберите от двух до четырёх квартир для сравнения.</p>}
+    {(removed.length > 0 || comparison.length >= 2) && <div className="favorite-dock">
+      {removed.length > 0 && <ul aria-label="Недавние удаления" className="favorite-undo-list">
+        {removed.map(row => <li key={row.key}>
+          <span role="status">{row.kind === 'offer' ? 'Объявление удалено' : 'Оценка удалена'}<small>{row.kind === 'offer' ? row.entry.offer.address : row.entry.estimate.label}</small></span>
+          <button type="button" className="control-button" ref={node => {
+            if (node) undoButtons.current.set(row.key, node);
+            else undoButtons.current.delete(row.key);
+          }} onClick={() => undo(row)}>Отменить</button>
+        </li>)}
+      </ul>}
+      {comparison.length >= 2 && <div className="favorite-dock-compare">
+        <button ref={compareButton} type="button" className="estimate-button" aria-haspopup="dialog" onClick={() => setCompareOpen(true)}>
+          <GitCompare size={17} aria-hidden="true" /> Сравнить ({comparison.length})
+        </button>
+      </div>}
+    </div>}
+    {visible && compareOpen && comparison.length >= 2 && <FavoriteComparison rows={comparison}
+      onClose={() => closeCompare()} onClear={() => closeCompare(true)} />}
+  </section>;
+}

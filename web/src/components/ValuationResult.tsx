@@ -1,15 +1,15 @@
-import { useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, ChevronDown, Landmark, TrainFront, Trees, ChartNoAxesColumn, Minus } from 'lucide-react';
-import type { ApartmentInput, ExplanationResult, PredictionResult, ShapContribution } from '../types';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Landmark, TrainFront, Trees } from 'lucide-react';
+import type { ApartmentInput, Estimate, ExplanationResult, ListingReference, ListingSnapshot, RadarEstimate, ShapContribution } from '../types';
+import { useGeoEstate } from '../context/GeoEstateContext';
 import { formatRub, formatNum, formatDecimal } from '../utils/format';
+import { presentationPrice, sellerComparisonText } from '../utils/valuationPresentation';
+import { fetchNearby } from '../api';
+import { externalOfferUrl, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
+import { matchedRadarEstimate, priceWarning } from '../utils/listingReview';
+import { ListingReview } from './ListingReview';
 
-export interface Estimate {
-  input: ApartmentInput;
-  label: string;
-  price?: number;
-  prediction: PredictionResult;
-  explanation: ExplanationResult | null;
-}
+export type { Estimate } from '../types';
 
 function factorLabel(factor: ShapContribution) {
   switch (factor.feature_name) {
@@ -22,113 +22,217 @@ function factorLabel(factor: ShapContribution) {
   }
 }
 
+const FACTOR_GROUPS = ['Квартира', 'Дом', 'Расположение', 'Описание и прочее'] as const;
+
+function factorGroup(name: string) {
+  if (/^(h3_|dist_|count_|osm_|urban_quality|center_|metro_)/.test(name)) return 'Расположение';
+  if (/^(building_|floors_total|housing_|is_newbuilding|parking|has_passenger|has_freight|year_|developer)/.test(name)) return 'Дом';
+  if (/^(area_|rooms|floor|is_studio|is_apartments|renovation|bathroom|windows|ceiling|has_furniture|has_appliances)/.test(name)) return 'Квартира';
+  return 'Описание и прочее';
+}
+
+function impact(value: number) {
+  return `${value > 0 ? '+' : ''}${formatRub(value)}`;
+}
+
 function Factors({ explanation }: { explanation: ExplanationResult }) {
-  const [expanded, setExpanded] = useState(false);
-  const factors = explanation.shap_contributions;
-  const max = Math.max(1, ...factors.map(item => Math.abs(item.shap_value_rub)));
+  const factors = Array.isArray(explanation.shap_contributions) ? explanation.shap_contributions : [];
+  const modelAnalogues = factors.find(f => f.feature_name === 'local_comparables');
+  const groups = FACTOR_GROUPS.map(name => ({ name, rows: factors.filter(f => f.feature_name !== 'local_comparables' && factorGroup(f.feature_name) === name).sort((a, b) => Math.abs(b.shap_value_rub) - Math.abs(a.shap_value_rub)) })).filter(g => g.rows.length);
+  if (!groups.length && !modelAnalogues) return null;
   return (
-    <section className="panel factors">
-      <div className="flex items-center justify-between gap-2">
-        <h2>Что влияет на цену</h2>
-        {factors.length > 3 && (
-          <button type="button" className="link-action" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Свернуть' : 'Все факторы'} <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
-          </button>
-        )}
+    <section className="panel factors" aria-labelledby="factor-title">
+      <h2 id="factor-title">Что влияет на цену</h2>
+      <p className="valuation-help">Вклад в расчёт модели, не доказательство причинно-следственной связи.</p>
+      <div className="factor-groups">
+        {groups.map((group) => {
+          const total = group.rows.reduce((sum, row) => sum + row.shap_value_rub, 0);
+          return <details key={group.name} className="factor-group">
+            <summary><span>{group.name}</span><strong className={total > 0 ? 'positive' : total < 0 ? 'negative' : ''}>{impact(total)}</strong></summary>
+            <ul>{group.rows.map(f => <li key={f.feature_name}>
+              <span>{factorLabel(f)}</span><strong className={f.shap_value_rub > 0 ? 'positive' : f.shap_value_rub < 0 ? 'negative' : ''}>{impact(f.shap_value_rub)}</strong>
+            </li>)}</ul>
+          </details>;
+        })}
       </div>
-      {(expanded ? factors : factors.slice(0, 3)).map(factor => {
-        const value = factor.shap_value_rub;
-        const Icon = value === 0 ? Minus : value > 0 ? ArrowUpRight : ArrowDownRight;
-        return (
-          <div className="factor" key={factor.feature_name}>
-            <div className="flex justify-between gap-2 items-start">
-              <span>{factorLabel(factor)}</span>
-              <strong className={value < 0 ? 'negative' : value > 0 ? 'positive' : ''}>
-                <Icon size={16} aria-hidden="true" />{value > 0 ? '+' : ''}{formatRub(value)}
-              </strong>
-            </div>
-            <div className="factor-track" aria-hidden="true">
-              <div className={value < 0 ? 'bg-rose-500' : 'bg-brand-500'} style={{ width: Math.abs(value) / max * 100 + '%' }} />
-            </div>
-          </div>
-        );
-      })}
-      {expanded && <p className="text-sm text-slate-600 dark:text-slate-400">Базовый уровень модели — {formatRub(explanation.base_value_rub)}. Полосы показывают размер вклада относительно самого сильного фактора. Для незаполненных полей модель может использовать значения по умолчанию.</p>}
+      {modelAnalogues && <p className="valuation-help">Поправка модели по аналогам: <strong>{impact(modelAnalogues.shap_value_rub)}</strong>. Карточки поблизости показаны для сравнения и могут относиться к другому набору.</p>}
+      <p className="valuation-help">Базовое значение модели — {formatRub(explanation.base_value_rub)}.</p>
     </section>
   );
 }
 
-interface ResultProps {
-  city: string;
-  result: Estimate | null;
-  price?: number;
-  loading: boolean;
-  error: boolean;
+type NearbyRow = ListingSnapshot & { price: number; rooms: number; area_total: number; distance_km: number; observed_at: string };
+const positive = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+function isNearbyRow(row: ListingSnapshot, city: string, radius: number): row is NearbyRow {
+  return !!row && typeof row.offer_id === 'string' && !!row.offer_id && typeof row.address === 'string' && !!row.address.trim()
+    && row.city === city && Object.prototype.hasOwnProperty.call(SOURCE_NAMES, row.source) && !!externalOfferUrl(row.url)
+    && row.status === 'observed' && !!radarTimestampLabel(row.observed_at, city)
+    && positive(row.price) && positive(row.area_total) && Number.isInteger(row.rooms) && Number(row.rooms) >= 0
+    && typeof row.distance_km === 'number' && Number.isFinite(row.distance_km) && row.distance_km >= 0 && row.distance_km <= radius;
 }
 
-export function ValuationResult({ city, result, price, loading, error }: ResultProps) {
+function Nearby({ input, listing }: { input: ApartmentInput; listing?: ListingReference }) {
+  const [data, setData] = useState<{ radiusKm: number; items: NearbyRow[] }>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const { city = 'moscow', latitude, longitude, area_total, rooms } = input;
+  const offerId = listing?.offerId, source = listing?.source;
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(false);
+    setData(undefined);
+    void fetchNearby({ city, latitude, longitude, area_total, rooms }, offerId ? { offerId, source } : undefined, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(result?.items) || !positive(result.radius_km)) throw new Error('Invalid comparable data');
+      const items = result.items.filter(item => isNearbyRow(item, city, result.radius_km));
+      if (items.length !== result.items.length) throw new Error('Invalid comparable listing');
+      setData({ radiusKm: result.radius_km, items: items.slice().sort((a, b) => a.distance_km - b.distance_km).slice(0, 5) });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [city, latitude, longitude, area_total, rooms, offerId, source, retry]);
+
+  const count = data?.items.length ?? 0;
+  const radius = data ? `${formatDecimal(data.radiusKm)} км` : '';
+  return <section className="panel nearby" aria-labelledby="nearby-title" aria-busy={loading}>
+    <h2 id="nearby-title">Похожие квартиры поблизости</h2>
+    {loading ? <p role="status" className="valuation-help">Ищем в локальной выгрузке…</p> : error ? <p role="alert" className="valuation-help">Не удалось загрузить похожие квартиры. <button type="button" className="link-action" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>
+      : !count ? <p className="valuation-help">В пределах {radius} в локальной выгрузке нет предложений с такой комнатностью и близкой площадью.</p>
+        : <>
+          {count < 3 && <p className="valuation-help"><strong>Мало похожих предложений: {count}.</strong> По ним одним сложно судить о цене.</p>}
+          <p className="valuation-help">Ближайшие предложения с такой же комнатностью и близкой площадью в радиусе {radius}. Цены из объявлений, не сделок. Доступность не проверялась.</p>
+          <ul className="nearby-list">{data!.items.map(item => <li key={`${item.source}:${item.offer_id}`}>
+            <div className="nearby-title"><a href={externalOfferUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.address} <ArrowUpRight size={14} aria-hidden="true" /></a><strong>{formatRub(item.price)}</strong></div>
+            <p className="nearby-metrics">{item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`} · {formatDecimal(item.area_total)} м² · <strong>{formatRub(item.price / item.area_total)} за м²</strong></p>
+            <p className="valuation-help">{item.distance_km === 0 ? 'Менее 10 м по прямой' : `${formatNum(item.distance_km * 1000)} м по прямой`} · {SOURCE_NAMES[item.source]} · Наблюдение {radarTimestampLabel(item.observed_at, city)}</p>
+          </li>)}</ul>
+        </>}
+  </section>;
+}
+
+interface ResultProps {
+  city: string;
+  label: string;
+  result: Estimate | null;
+  price?: number;
+  radarEstimate?: RadarEstimate;
+  input?: ApartmentInput;
+  listingReference?: ListingReference;
+  area: number;
+  loading: boolean;
+  waitingForFactors: boolean;
+  error: boolean;
+  favoriteAction?: ReactNode;
+}
+
+export function ValuationResult({ city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
+  const { meta } = useGeoEstate();
   const prediction = result?.prediction;
   const spatial = prediction?.spatial_metrics;
   const range = prediction?.confidence_interval;
-  const difference = price && prediction ? price - prediction.predicted_price : 0;
+  const comparedPrice = prediction?.predicted_price ?? radarEstimate?.predictedPrice;
+  const previous = matchedRadarEstimate(result?.radarEstimate, listingReference, city);
+  const warning = listingReference && priceWarning(price, comparedPrice, previous);
+  const address = result?.label || label;
+  const presentation = prediction && range ? presentationPrice(prediction.predicted_price, range.lower_bound, range.upper_bound) : null;
+  const comparableInput = result?.input ?? (radarEstimate ? input : undefined);
+  const showExactBounds = range && presentation && price != null && (
+    (price <= range.lower_bound && price >= presentation.lower && range.lower_bound !== presentation.lower) ||
+    (price >= range.upper_bound && price <= presentation.upper && range.upper_bound !== presentation.upper)
+  );
   return (
     <>
-      <div className="panel overflow-hidden">
-        <div className="price-scene" data-city={city}>
-          <h2>{prediction?.input_mode === 'quick' ? 'Быстрая оценка' : 'Оценка стоимости'}</h2>
-          {prediction && range ? (
-            <>
-              <p className="price-value">{formatRub(prediction.predicted_price)}</p>
-              <p className="unit-value">{formatRub(prediction.predicted_price_per_m2)} за м²</p>
-              <div className="price-range">
-                <p>Ориентировочный диапазон</p>
-                <strong title={range.relative_margin_pct != null ? '±' + range.relative_margin_pct + '%' : undefined}>
-                  {formatRub(range.lower_bound)} – {formatRub(range.upper_bound)}
-                </strong>
-              </div>
-            </>
-          ) : (
-            <p className="estimate-prompt">
-              {loading ? 'Рассчитываем стоимость…' : error ? 'Оценка пока недоступна' : 'Уточните параметры и нажмите «Оценить квартиру».'}
-            </p>
-          )}
+      <div className="panel valuation-summary">
+        <div className={comparedPrice ? 'price-scene has-quote' : 'price-scene'} data-city={city}>
+          <div className="price-content">
+            <p className="price-city">{address || meta.cityLabels[city]}</p>
+            {radarEstimate ? <h2>Оценка из радара</h2> : prediction && <h2>Прогноз модели</h2>}
+            {prediction && range && presentation ? (
+              <>
+                <p className="price-value" title={`Неокруглённая оценка: ${formatRub(prediction.predicted_price)}`}>≈ {formatRub(presentation.price)}</p>
+                <p className="unit-value">{formatRub(prediction.predicted_price_per_m2)} за м² · {formatDecimal(result.input.area_total)} м²</p>
+                <div className="price-range">
+                  <p>Диапазон оценки</p>
+                  <strong title={`Диапазон до округления: ${formatRub(range.lower_bound)} – ${formatRub(range.upper_bound)}. Это не гарантия сделки.`}>
+                    {formatRub(presentation.lower)} – {formatRub(presentation.upper)}
+                  </strong>
+                </div>
+              </>
+            ) : radarEstimate ? (
+              <>
+                <p className="price-value">{formatRub(radarEstimate.predictedPrice)}</p>
+                {area > 0 && <p className="unit-value">{formatRub(radarEstimate.predictedPrice / area)} за м² · {formatDecimal(area)} м²</p>}
+                <p className="valuation-help">Диапазон не сохранён в радаре.</p>
+              </>
+            ) : (
+              <p className="estimate-prompt">
+                {loading ? 'Считаем стоимость…' : error ? 'Оценка пока недоступна' :
+                  input && area >= 10 && area <= 500 ? 'Данные для оценки готовы' : 'Нужны адрес и площадь'}
+              </p>
+            )}
+            {previous && <div className="saved-forecast">
+              <p>Оценка из радара: <strong>{formatRub(previous.predictedPrice)}</strong>. Пересчёт по параметрам формы не заменяет её.</p>
+            </div>}
+          </div>
+          <div className="price-photo" aria-hidden="true" />
         </div>
         {!!price && (
           <div className="comparison">
-            <b>В объявлении — {formatRub(price)}</b>
-            {prediction && <p>{difference === 0 ? 'Цена совпадает с оценкой' :
-              `На ${formatRub(Math.abs(difference))} ${difference > 0 ? 'выше' : 'ниже'} оценки модели`}</p>}
+            <dl className="seller-price-summary">
+              <div><dt>Цена продавца</dt><dd>{formatRub(price)}</dd></div>
+              {positive(area) && <div><dt>Цена продавца за м²</dt><dd>{formatRub(price / area)}</dd></div>}
+            </dl>
+            {warning && <strong className="comparison-warning">Требует проверки</strong>}
+            {comparedPrice != null && <p>{sellerComparisonText(price, comparedPrice, range, formatRub)}</p>}
+            {showExactBounds && range && <p className="valuation-help">
+              Границы до округления: {formatRub(range.lower_bound)} – {formatRub(range.upper_bound)}.
+            </p>}
           </div>
         )}
+        {radarEstimate && input && <div className="radar-recalculate">
+          <button type="submit" form="valuation-editor" className="link-action radar-estimate-range" disabled={loading}>
+            {loading ? 'Пересчитываем…' : 'Пересчитать оценку с диапазоном'}
+          </button>
+          {error
+            ? <p className="valuation-help recalculate-error">Не удалось пересчитать. Показана прежняя оценка из радара. Попробуйте ещё раз.</p>
+            : <p className="valuation-help">Новый прогноз может отличаться от оценки из радара.</p>}
+        </div>}
+        {warning && <div className="comparison"><ListingReview savedOnly={warning === 'saved'} /></div>}
         {spatial && (
           <dl className="neighborhood">
             <div>
-              <Landmark aria-hidden="true" className="text-brand-600 dark:text-brand-400" />
+              <Landmark aria-hidden="true" />
               <dt>До центра</dt><dd>{formatDecimal(spatial.dist_center_km)} км</dd>
             </div>
             {result?.input.city !== 'saratov' && spatial.dist_metro_m >= 0 && (
               <div>
-                <TrainFront aria-hidden="true" className="text-violet-500 dark:text-violet-400" />
+                <TrainFront aria-hidden="true" />
                 <dt>До метро</dt><dd>{formatNum(spatial.dist_metro_m)} м</dd>
               </div>
             )}
             <div>
-              <Trees aria-hidden="true" className="text-emerald-600 dark:text-emerald-400" />
+              <Trees aria-hidden="true" />
               <dt>Индекс среды</dt><dd>{formatDecimal(spatial.urban_quality_index)} <span>/ 100</span></dd>
             </div>
           </dl>
         )}
       </div>
+      {favoriteAction}
+      {comparableInput && comparableInput.area_total >= 10 && comparableInput.area_total <= 500 &&
+        <Nearby key={JSON.stringify([comparableInput.city, comparableInput.latitude, comparableInput.longitude, comparableInput.rooms,
+          comparableInput.area_total, listingReference?.source, listingReference?.offerId])} input={comparableInput} listing={listingReference} />}
       {!!prediction?.nlp_price_adjustment_rub && (
-        <p className="comparison panel">Вклад описания — {formatRub(prediction.nlp_price_adjustment_rub)}</p>
+        <p className="comparison note-line">Вклад описания — {formatRub(prediction.nlp_price_adjustment_rub)}</p>
       )}
       {result?.explanation
         ? <Factors explanation={result.explanation} />
-        : <div className="panel waiting-factors">
-            <ChartNoAxesColumn size={28} aria-hidden="true" />
-            <h2>Что влияет на цену</h2>
-            <p>{result ? 'Факторы недоступны. Повторите оценку позже.' : 'После расчёта здесь появится вклад каждого параметра в стоимость.'}</p>
-          </div>}
+        : result && <p className="note-line">{waitingForFactors ? 'Готовим объяснение оценки…' : 'Факторы недоступны. Повторите расчёт позже.'}</p>}
     </>
   );
 }

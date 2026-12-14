@@ -1156,7 +1156,7 @@ class RealEstateInferenceEngine:
                     city=city_key,
                     source=_safe_str(row.get("source"), "yandex") or "yandex",
                     address=addr_str,
-                    rooms=int(_safe_int(row.get("rooms"), 1) or 1),
+                    rooms=int(_safe_int(row.get("rooms"), 1)),
                     area_total=float(_safe_float(row.get("area_total"), 0.0) or 0.0),
                     floor=_safe_int(row.get("floor"), None),
                     floors_total=_safe_int(row.get("floors_total"), None),

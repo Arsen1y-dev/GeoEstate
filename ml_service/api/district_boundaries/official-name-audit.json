@@ -1,0 +1,823 @@
+{
+  "checked_on": "2026-12-14",
+  "scope": "Подтверждены только перечни и соответствие названий. Координаты границ OpenStreetMap не подтверждены как кадастровые или официальные.",
+  "normalization": "Регистр, ё/е и положение слова район",
+  "cities": {
+    "moscow": {
+      "sources": [
+        "https://meganorm.ru/mega_doc/dop1/9/postanovlenie_pravitelstva_moskvy_ot_31_05_2011_N_234-pp_red/0/zakon_g_moskvy_ot_05_07_1995_N_13-47_red_ot_08_05_2024_o.html",
+        "https://www.mos.ru/upload/documents/docs/8217/256-RM-bngh4.pdf",
+        "https://77.rosstat.gov.ru/storage/mediabank/%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0%20%D0%B2%20%D1%86%D0%B8%D1%84%D1%80%D0%B0%D1%85%202025.pdf#page=5"
+      ],
+      "map_count": 132,
+      "names_matched": 132,
+      "districts": [
+        {
+          "source_name": "Академический район",
+          "map_name": "Академический район",
+          "osm_relation": 1281220
+        },
+        {
+          "source_name": "Алексеевский район",
+          "map_name": "Алексеевский район",
+          "osm_relation": 1250526
+        },
+        {
+          "source_name": "Алтуфьевский район",
+          "map_name": "Алтуфьевский район",
+          "osm_relation": 446083
+        },
+        {
+          "source_name": "Район Арбат",
+          "map_name": "район Арбат",
+          "osm_relation": 1257484
+        },
+        {
+          "source_name": "Район Аэропорт",
+          "map_name": "район Аэропорт",
+          "osm_relation": 446079
+        },
+        {
+          "source_name": "Бабушкинский район",
+          "map_name": "Бабушкинский район",
+          "osm_relation": 1252465
+        },
+        {
+          "source_name": "Басманный район",
+          "map_name": "Басманный район",
+          "osm_relation": 2162195
+        },
+        {
+          "source_name": "Район Беговой",
+          "map_name": "район Беговой",
+          "osm_relation": 445298
+        },
+        {
+          "source_name": "Район Бекасово",
+          "map_name": "район Бекасово",
+          "osm_relation": 1693596
+        },
+        {
+          "source_name": "Бескудниковский район",
+          "map_name": "Бескудниковский район",
+          "osm_relation": 446082
+        },
+        {
+          "source_name": "Район Бибирево",
+          "map_name": "район Бибирево",
+          "osm_relation": 446085
+        },
+        {
+          "source_name": "Район Бирюлево Восточное",
+          "map_name": "район Бирюлёво Восточное",
+          "osm_relation": 950639
+        },
+        {
+          "source_name": "Район Бирюлево Западное",
+          "map_name": "район Бирюлёво Западное",
+          "osm_relation": 950658
+        },
+        {
+          "source_name": "Район Богородское",
+          "map_name": "район Богородское",
+          "osm_relation": 1319060
+        },
+        {
+          "source_name": "Район Братеево",
+          "map_name": "район Братеево",
+          "osm_relation": 531287
+        },
+        {
+          "source_name": "Бутырский район",
+          "map_name": "Бутырский район",
+          "osm_relation": 1252424
+        },
+        {
+          "source_name": "Район Вешняки",
+          "map_name": "район Вешняки",
+          "osm_relation": 574667
+        },
+        {
+          "source_name": "Район Внуково",
+          "map_name": "район Внуково",
+          "osm_relation": 380708
+        },
+        {
+          "source_name": "Войковский район",
+          "map_name": "Войковский район",
+          "osm_relation": 446078
+        },
+        {
+          "source_name": "Район Вороново",
+          "map_name": "район Вороново",
+          "osm_relation": 2092922
+        },
+        {
+          "source_name": "Район Восточное Дегунино",
+          "map_name": "район Восточное Дегунино",
+          "osm_relation": 445285
+        },
+        {
+          "source_name": "Район Восточное Измайлово",
+          "map_name": "район Восточное Измайлово",
+          "osm_relation": 1255704
+        },
+        {
+          "source_name": "Район Восточный",
+          "map_name": "район Восточный",
+          "osm_relation": 1255775
+        },
+        {
+          "source_name": "Район Выхино-Жулебино",
+          "map_name": "район Выхино-Жулебино",
+          "osm_relation": 548619
+        },
+        {
+          "source_name": "Гагаринский район",
+          "map_name": "Гагаринский район",
+          "osm_relation": 1281648
+        },
+        {
+          "source_name": "Головинский район",
+          "map_name": "Головинский район",
+          "osm_relation": 445297
+        },
+        {
+          "source_name": "Район Гольяново",
+          "map_name": "район Гольяново",
+          "osm_relation": 1319142
+        },
+        {
+          "source_name": "Даниловский район",
+          "map_name": "Даниловский район",
+          "osm_relation": 1281209
+        },
+        {
+          "source_name": "Дмитровский район",
+          "map_name": "Дмитровский район",
+          "osm_relation": 445278
+        },
+        {
+          "source_name": "Донской район",
+          "map_name": "Донской район",
+          "osm_relation": 444908
+        },
+        {
+          "source_name": "Район Дорогомилово",
+          "map_name": "район Дорогомилово",
+          "osm_relation": 446114
+        },
+        {
+          "source_name": "Район Замоскворечье",
+          "map_name": "район Замоскворечье",
+          "osm_relation": 1255942
+        },
+        {
+          "source_name": "Район Западное Дегунино",
+          "map_name": "район Западное Дегунино",
+          "osm_relation": 445275
+        },
+        {
+          "source_name": "Район Зюзино",
+          "map_name": "район Зюзино",
+          "osm_relation": 1292286
+        },
+        {
+          "source_name": "Район Зябликово",
+          "map_name": "район Зябликово",
+          "osm_relation": 531264
+        },
+        {
+          "source_name": "Район Ивановское",
+          "map_name": "район Ивановское",
+          "osm_relation": 1319263
+        },
+        {
+          "source_name": "Район Измайлово",
+          "map_name": "район Измайлово",
+          "osm_relation": 1319245
+        },
+        {
+          "source_name": "Район Капотня",
+          "map_name": "район Капотня",
+          "osm_relation": 455208
+        },
+        {
+          "source_name": "Район Коммунарка",
+          "map_name": "район Коммунарка",
+          "osm_relation": 380704
+        },
+        {
+          "source_name": "Район Коньково",
+          "map_name": "район Коньково",
+          "osm_relation": 952191
+        },
+        {
+          "source_name": "Район Коптево",
+          "map_name": "район Коптево",
+          "osm_relation": 445277
+        },
+        {
+          "source_name": "Район Косино-Ухтомский",
+          "map_name": "район Косино-Ухтомский",
+          "osm_relation": 1255576
+        },
+        {
+          "source_name": "Район Котловка",
+          "map_name": "район Котловка",
+          "osm_relation": 1292211
+        },
+        {
+          "source_name": "Краснопахорский район",
+          "map_name": "Краснопахорский район",
+          "osm_relation": 2092925
+        },
+        {
+          "source_name": "Красносельский район",
+          "map_name": "Красносельский район",
+          "osm_relation": 1257218
+        },
+        {
+          "source_name": "Район Крылатское",
+          "map_name": "район Крылатское",
+          "osm_relation": 240229
+        },
+        {
+          "source_name": "Район Крюково",
+          "map_name": "район Крюково",
+          "osm_relation": 1320371
+        },
+        {
+          "source_name": "Район Кузьминки",
+          "map_name": "район Кузьминки",
+          "osm_relation": 444812
+        },
+        {
+          "source_name": "Район Кунцево",
+          "map_name": "район Кунцево",
+          "osm_relation": 226927
+        },
+        {
+          "source_name": "Район Куркино",
+          "map_name": "район Куркино",
+          "osm_relation": 442741
+        },
+        {
+          "source_name": "Район Левобережный",
+          "map_name": "район Левобережный",
+          "osm_relation": 445273
+        },
+        {
+          "source_name": "Район Лефортово",
+          "map_name": "район Лефортово",
+          "osm_relation": 1278064
+        },
+        {
+          "source_name": "Район Лианозово",
+          "map_name": "район Лианозово",
+          "osm_relation": 446084
+        },
+        {
+          "source_name": "Ломоносовский район",
+          "map_name": "Ломоносовский район",
+          "osm_relation": 1281702
+        },
+        {
+          "source_name": "Лосиноостровский район",
+          "map_name": "Лосиноостровский район",
+          "osm_relation": 1252448
+        },
+        {
+          "source_name": "Район Люблино",
+          "map_name": "район Люблино",
+          "osm_relation": 455203
+        },
+        {
+          "source_name": "Район Марфино",
+          "map_name": "район Марфино",
+          "osm_relation": 1250724
+        },
+        {
+          "source_name": "Район Марьина роща",
+          "map_name": "район Марьина Роща",
+          "osm_relation": 1252407
+        },
+        {
+          "source_name": "Район Марьино",
+          "map_name": "район Марьино",
+          "osm_relation": 455222
+        },
+        {
+          "source_name": "Район Матушкино",
+          "map_name": "район Матушкино",
+          "osm_relation": 1320566
+        },
+        {
+          "source_name": "Район Метрогородок",
+          "map_name": "район Метрогородок",
+          "osm_relation": 1319078
+        },
+        {
+          "source_name": "Мещанский район",
+          "map_name": "Мещанский район",
+          "osm_relation": 364001
+        },
+        {
+          "source_name": "Район Митино",
+          "map_name": "район Митино",
+          "osm_relation": 442733
+        },
+        {
+          "source_name": "Можайский район",
+          "map_name": "Можайский район",
+          "osm_relation": 1257472
+        },
+        {
+          "source_name": "Молжаниновский район",
+          "map_name": "Молжаниновский район",
+          "osm_relation": 445283
+        },
+        {
+          "source_name": "Район Москворечье-Сабурово",
+          "map_name": "район Москворечье-Сабурово",
+          "osm_relation": 455528
+        },
+        {
+          "source_name": "Район Нагатино-Садовники",
+          "map_name": "район Нагатино-Садовники",
+          "osm_relation": 535655
+        },
+        {
+          "source_name": "Район Нагатинский затон",
+          "map_name": "район Нагатинский Затон",
+          "osm_relation": 455460
+        },
+        {
+          "source_name": "Нагорный район",
+          "map_name": "Нагорный район",
+          "osm_relation": 535662
+        },
+        {
+          "source_name": "Район Некрасовка",
+          "map_name": "район Некрасовка",
+          "osm_relation": 1255577
+        },
+        {
+          "source_name": "Нижегородский район",
+          "map_name": "Нижегородский район",
+          "osm_relation": 1278046
+        },
+        {
+          "source_name": "Район Ново-Переделкино",
+          "map_name": "Ново-Переделкино",
+          "osm_relation": 446117
+        },
+        {
+          "source_name": "Район Новогиреево",
+          "map_name": "район Новогиреево",
+          "osm_relation": 1298976
+        },
+        {
+          "source_name": "Район Новокосино",
+          "map_name": "район Новокосино",
+          "osm_relation": 1255602
+        },
+        {
+          "source_name": "Обручевский район",
+          "map_name": "Обручевский район",
+          "osm_relation": 1292499
+        },
+        {
+          "source_name": "Район Орехово-Борисово Северное",
+          "map_name": "район Орехово-Борисово Северное",
+          "osm_relation": 455539
+        },
+        {
+          "source_name": "Район Орехово-Борисово Южное",
+          "map_name": "Орехово-Борисово Южное",
+          "osm_relation": 456807
+        },
+        {
+          "source_name": "Останкинский район",
+          "map_name": "Останкинский район",
+          "osm_relation": 1250619
+        },
+        {
+          "source_name": "Район Отрадное",
+          "map_name": "район Отрадное",
+          "osm_relation": 445282
+        },
+        {
+          "source_name": "Район Очаково-Матвеевское",
+          "map_name": "район Очаково-Матвеевское",
+          "osm_relation": 1292749
+        },
+        {
+          "source_name": "Район Перово",
+          "map_name": "район Перово",
+          "osm_relation": 1299013
+        },
+        {
+          "source_name": "Район Печатники",
+          "map_name": "район Печатники",
+          "osm_relation": 455451
+        },
+        {
+          "source_name": "Район Покровское-Стрешнево",
+          "map_name": "район Покровское-Стрешнево",
+          "osm_relation": 446081
+        },
+        {
+          "source_name": "Район Преображенское",
+          "map_name": "район Преображенское",
+          "osm_relation": 1299106
+        },
+        {
+          "source_name": "Пресненский район",
+          "map_name": "Пресненский район",
+          "osm_relation": 1275551
+        },
+        {
+          "source_name": "Район Проспект Вернадского",
+          "map_name": "район Проспект Вернадского",
+          "osm_relation": 1292679
+        },
+        {
+          "source_name": "Район Раменки",
+          "map_name": "район Раменки",
+          "osm_relation": 446115
+        },
+        {
+          "source_name": "Район Ростокино",
+          "map_name": "район Ростокино",
+          "osm_relation": 446272
+        },
+        {
+          "source_name": "Рязанский район",
+          "map_name": "Рязанский район",
+          "osm_relation": 1255563
+        },
+        {
+          "source_name": "Район Савелки",
+          "map_name": "район Савёлки",
+          "osm_relation": 1320570
+        },
+        {
+          "source_name": "Савеловский район",
+          "map_name": "Савёловский район",
+          "osm_relation": 445281
+        },
+        {
+          "source_name": "Район Свиблово",
+          "map_name": "район Свиблово",
+          "osm_relation": 1250618
+        },
+        {
+          "source_name": "Район Северное Бутово",
+          "map_name": "район Северное Бутово",
+          "osm_relation": 1257455
+        },
+        {
+          "source_name": "Район Северное Измайлово",
+          "map_name": "район Северное Измайлово",
+          "osm_relation": 1255680
+        },
+        {
+          "source_name": "Район Северное Медведково",
+          "map_name": "район Северное Медведково",
+          "osm_relation": 446086
+        },
+        {
+          "source_name": "Район Северное Тушино",
+          "map_name": "район Северное Тушино",
+          "osm_relation": 445279
+        },
+        {
+          "source_name": "Район Северный",
+          "map_name": "район Северный",
+          "osm_relation": 445284
+        },
+        {
+          "source_name": "Район Силино",
+          "map_name": "район Силино",
+          "osm_relation": 1320510
+        },
+        {
+          "source_name": "Район Сокол",
+          "map_name": "район Сокол",
+          "osm_relation": 445280
+        },
+        {
+          "source_name": "Район Соколиная гора",
+          "map_name": "район Соколиная Гора",
+          "osm_relation": 1299031
+        },
+        {
+          "source_name": "Район Сокольники",
+          "map_name": "район Сокольники",
+          "osm_relation": 364551
+        },
+        {
+          "source_name": "Район Солнцево",
+          "map_name": "район Солнцево",
+          "osm_relation": 446116
+        },
+        {
+          "source_name": "Район Старое Крюково",
+          "map_name": "район Старое Крюково",
+          "osm_relation": 1320424
+        },
+        {
+          "source_name": "Район Строгино",
+          "map_name": "район Строгино",
+          "osm_relation": 434560
+        },
+        {
+          "source_name": "Таганский район",
+          "map_name": "Таганский район",
+          "osm_relation": 1275608
+        },
+        {
+          "source_name": "Тверской район",
+          "map_name": "Тверской район",
+          "osm_relation": 1257786
+        },
+        {
+          "source_name": "Район Текстильщики",
+          "map_name": "район Текстильщики",
+          "osm_relation": 455184
+        },
+        {
+          "source_name": "Район Теплый Стан",
+          "map_name": "район Тёплый Стан",
+          "osm_relation": 951336
+        },
+        {
+          "source_name": "Тимирязевский район",
+          "map_name": "Тимирязевский район",
+          "osm_relation": 445276
+        },
+        {
+          "source_name": "Район Троицк",
+          "map_name": "район Троицк",
+          "osm_relation": 1703093
+        },
+        {
+          "source_name": "Район Тропарево-Никулино",
+          "map_name": "Тропарёво-Никулино",
+          "osm_relation": 1292731
+        },
+        {
+          "source_name": "Район Филевский парк",
+          "map_name": "район Филёвский Парк",
+          "osm_relation": 446112
+        },
+        {
+          "source_name": "Район Фили-Давыдково",
+          "map_name": "район Фили-Давыдково",
+          "osm_relation": 446111
+        },
+        {
+          "source_name": "Филимонковский район",
+          "map_name": "Филимонковский район",
+          "osm_relation": 380705
+        },
+        {
+          "source_name": "Район Хамовники",
+          "map_name": "район Хамовники",
+          "osm_relation": 1255987
+        },
+        {
+          "source_name": "Район Ховрино",
+          "map_name": "район Ховрино",
+          "osm_relation": 445274
+        },
+        {
+          "source_name": "Район Хорошево-Мневники",
+          "map_name": "район Хорошёво-Мнёвники",
+          "osm_relation": 428431
+        },
+        {
+          "source_name": "Хорошевский район",
+          "map_name": "Хорошёвский район",
+          "osm_relation": 445299
+        },
+        {
+          "source_name": "Район Царицыно",
+          "map_name": "район Царицыно",
+          "osm_relation": 950641
+        },
+        {
+          "source_name": "Район Черемушки",
+          "map_name": "район Черёмушки",
+          "osm_relation": 1281263
+        },
+        {
+          "source_name": "Район Чертаново Северное",
+          "map_name": "район Чертаново Северное",
+          "osm_relation": 535680
+        },
+        {
+          "source_name": "Район Чертаново Центральное",
+          "map_name": "район Чертаново Центральное",
+          "osm_relation": 951305
+        },
+        {
+          "source_name": "Район Чертаново Южное",
+          "map_name": "район Чертаново Южное",
+          "osm_relation": 950664
+        },
+        {
+          "source_name": "Район Щербинка",
+          "map_name": "район Щербинка",
+          "osm_relation": 1703095
+        },
+        {
+          "source_name": "Район Щукино",
+          "map_name": "район Щукино",
+          "osm_relation": 431464
+        },
+        {
+          "source_name": "Район Южное Бутово",
+          "map_name": "район Южное Бутово",
+          "osm_relation": 1257403
+        },
+        {
+          "source_name": "Район Южное Медведково",
+          "map_name": "район Южное Медведково",
+          "osm_relation": 446087
+        },
+        {
+          "source_name": "Район Южное Тушино",
+          "map_name": "район Южное Тушино",
+          "osm_relation": 446080
+        },
+        {
+          "source_name": "Южнопортовый район",
+          "map_name": "Южнопортовый район",
+          "osm_relation": 1278096
+        },
+        {
+          "source_name": "Район Якиманка",
+          "map_name": "район Якиманка",
+          "osm_relation": 1275627
+        },
+        {
+          "source_name": "Ярославский район",
+          "map_name": "Ярославский район",
+          "osm_relation": 446271
+        },
+        {
+          "source_name": "Район Ясенево",
+          "map_name": "район Ясенево",
+          "osm_relation": 951334
+        }
+      ]
+    },
+    "spb": {
+      "sources": [
+        "https://www.gov.spb.ru/static/writable/ckeditor/uploads/2025/06/30/59/%D0%94%D0%BE%D0%BA%D0%BB%D0%B0%D0%B4_%D0%A1%D0%9F%D0%B1_%D0%B7%D0%B0_2024.pdf#page=5",
+        "https://docs.cntd.ru/document/8414528"
+      ],
+      "map_count": 18,
+      "names_matched": 18,
+      "districts": [
+        {
+          "source_name": "Адмиралтейский район",
+          "map_name": "Адмиралтейский район",
+          "osm_relation": 1114193
+        },
+        {
+          "source_name": "Василеостровский район",
+          "map_name": "Василеостровский район",
+          "osm_relation": 1114252
+        },
+        {
+          "source_name": "Выборгский район",
+          "map_name": "Выборгский район",
+          "osm_relation": 1114354
+        },
+        {
+          "source_name": "Калининский район",
+          "map_name": "Калининский район",
+          "osm_relation": 1114806
+        },
+        {
+          "source_name": "Кировский район",
+          "map_name": "Кировский район",
+          "osm_relation": 1114809
+        },
+        {
+          "source_name": "Колпинский район",
+          "map_name": "Колпинский район",
+          "osm_relation": 337424
+        },
+        {
+          "source_name": "Красногвардейский район",
+          "map_name": "Красногвардейский район",
+          "osm_relation": 1114895
+        },
+        {
+          "source_name": "Красносельский район",
+          "map_name": "Красносельский район",
+          "osm_relation": 363103
+        },
+        {
+          "source_name": "Кронштадтский район",
+          "map_name": "Кронштадтский район",
+          "osm_relation": 1115082
+        },
+        {
+          "source_name": "Курортный район",
+          "map_name": "Курортный район",
+          "osm_relation": 1115366
+        },
+        {
+          "source_name": "Московский район",
+          "map_name": "Московский район",
+          "osm_relation": 338636
+        },
+        {
+          "source_name": "Невский район",
+          "map_name": "Невский район",
+          "osm_relation": 368287
+        },
+        {
+          "source_name": "Петроградский район",
+          "map_name": "Петроградский район",
+          "osm_relation": 1114905
+        },
+        {
+          "source_name": "Петродворцовый район",
+          "map_name": "Петродворцовый район",
+          "osm_relation": 367375
+        },
+        {
+          "source_name": "Приморский район",
+          "map_name": "Приморский район",
+          "osm_relation": 1115367
+        },
+        {
+          "source_name": "Пушкинский район",
+          "map_name": "Пушкинский район",
+          "osm_relation": 338635
+        },
+        {
+          "source_name": "Фрунзенский район",
+          "map_name": "Фрунзенский район",
+          "osm_relation": 369514
+        },
+        {
+          "source_name": "Центральный район",
+          "map_name": "Центральный район",
+          "osm_relation": 1114902
+        }
+      ]
+    },
+    "saratov": {
+      "sources": [
+        "https://www.saratovmer.ru/rayony/",
+        "https://g-64.ru/news/ofitsialnaya-informatsiya/preobrazovanie-munitsipalnykh-obrazovaniy-saratovskoy-oblasti/",
+        "https://g-64.ru/docs/ministerstvo-stroitelstva-i-zhilishchno-kommunalnogo-khozyaystva-oblasti/prikaz-ministerstva-stroitelstva-i-zhilishchno-kommunalnogo-khozyaystva-saratovskoy-oblasti-ot-15-oktyabrya-2026-goda-671/"
+      ],
+      "map_count": 6,
+      "names_matched": 6,
+      "districts": [
+        {
+          "source_name": "Волжский район",
+          "map_name": "Волжский район",
+          "osm_relation": 3927439
+        },
+        {
+          "source_name": "Заводской район",
+          "map_name": "Заводской район",
+          "osm_relation": 3893181
+        },
+        {
+          "source_name": "Кировский район",
+          "map_name": "Кировский район",
+          "osm_relation": 3927440
+        },
+        {
+          "source_name": "Ленинский район",
+          "map_name": "Ленинский район",
+          "osm_relation": 3892924
+        },
+        {
+          "source_name": "Октябрьский район",
+          "map_name": "Октябрьский район",
+          "osm_relation": 3893182
+        },
+        {
+          "source_name": "Фрунзенский район",
+          "map_name": "Фрунзенский район",
+          "osm_relation": 3893063
+        }
+      ],
+      "scope_exclusion": {
+        "name": "Гагаринский район",
+        "reason": "Поселения Гагаринского административного района входят в городской округ; режим покрывает внутригородские районы самого населённого пункта Саратов."
+      }
+    }
+  }
+}

@@ -15,6 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 from ml_service.api.inference import RealEstateInferenceEngine
+from ml_service.api.valuation_catalog import router as valuation_catalog_router
+from ml_service.api.market_map import router as market_map_router
+from ml_service.api.market_districts import router as market_districts_router
+from ml_service.api.radar_readonly import router as radar_readonly_router
+from ml_service.api.market_analytics import router as market_analytics_router
+from ml_service.api.research_evidence import router as research_evidence_router
 from ml_service.api.schemas import (
     AnomaliesResponse,
     ApartmentFeatureInput,
@@ -58,6 +64,13 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+app.include_router(valuation_catalog_router)
+app.include_router(market_map_router)
+app.include_router(market_districts_router)
+app.include_router(radar_readonly_router)
+app.include_router(market_analytics_router)
+app.include_router(research_evidence_router)
 
 app.add_middleware(
     CORSMiddleware,

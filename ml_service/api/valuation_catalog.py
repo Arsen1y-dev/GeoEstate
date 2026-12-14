@@ -1,0 +1,357 @@
+"""Read-only listing snapshots used by the calculator, not by model inference."""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+City = Literal['moscow', 'spb', 'saratov']
+Status = Literal['observed', 'withdrawn', 'unknown']
+ROOT = Path(__file__).resolve().parents[2] / 'data'
+RADIUS_KM = 1.5
+GRID = 0.02
+HOUSE_TYPES = {
+    'монолитный': 'monolith', 'монолит': 'monolith', 'monolith': 'monolith',
+    'кирпичный': 'brick', 'кирпич': 'brick', 'brick': 'brick',
+    'панельный': 'panel', 'панель': 'panel', 'panel': 'panel',
+}
+YES = {'true', '1', '1.0', 'да', 'yes'}
+NO = {'false', '0', '0.0', 'нет', 'no'}
+COLUMN_NAMES = {'url', 'address', 'latitude', 'longitude', 'is_closed', 'last_checked_at', 'checked_at',
+                'parsed_at', 'price', 'rooms', 'area_total', 'floor', 'building_year', 'floors_total', 'building_type', 'is_share'}
+router = APIRouter(prefix='/api/v1/valuation-catalog', tags=['Valuation catalog'])
+
+
+class HouseFields(BaseModel):
+    building_year: int | None = None
+    floors_total: int | None = None
+    building_type: str | None = None
+
+
+class ListingSnapshot(BaseModel):
+    offer_id: str
+    source: str
+    city: City
+    address: str
+    url: str
+    status: Status
+    observed_at: str | None = None
+    price: float | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    rooms: int | None = None
+    area_total: float | None = None
+    floor: int | None = None
+    house: HouseFields
+    distance_km: float | None = None
+
+
+class ComparablesResponse(BaseModel):
+    radius_km: float = RADIUS_KM
+    items: list[ListingSnapshot]
+
+
+def listing_key(value: str):
+    """Only convert recognized marketplace URLs to identifiers; never fetch URLs."""
+    value = value.strip()
+    prefix = 'https://realty.yandex.ru/offer/'
+    if value.startswith(prefix):
+        offer_id = value[len(prefix):].removesuffix('/')
+        if 1 <= len(offer_id) <= 32 and offer_id.isascii() and offer_id.isdigit():
+            return ('yandex', offer_id), value
+    try:
+        url = urlsplit(value)
+        host = url.hostname
+        if url.scheme != 'https' or url.username or url.password or url.port is not None:
+            return None
+    except ValueError:
+        return None
+    path = url.path
+    if host in {'realty.yandex.ru', 'www.realty.yandex.ru'}:
+        pattern, source = r'/offer/(\d{1,32})/?', 'yandex'
+    elif host in {'avito.ru', 'www.avito.ru', 'm.avito.ru'}:
+        pattern, source = r'/(?:[^/]+/)*[^/]+_(\d{1,32})/?', 'avito'
+    elif host in {'cian.ru', 'www.cian.ru', 'spb.cian.ru', 'saratov.cian.ru', 'm.cian.ru'}:
+        pattern, source = r'/sale/flat/(\d{1,32})/?', 'cian'
+    else:
+        return None
+    match = re.fullmatch(pattern, path)
+    if not match:
+        return None
+    return (source, match[1]), f'https://{host}{path}'
+
+
+def _address(value):
+    return ' '.join(re.findall(r'[\w]+', (value or '').casefold().replace('ё', 'е')))
+
+
+def _number(value, minimum, maximum, integer=False):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(n) or not minimum <= n <= maximum or (integer and not n.is_integer()):
+        return None
+    return int(n) if integer else n
+
+
+def _parse_observed_at(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None
+
+
+def _date(value):
+    parsed = _parse_observed_at(value)
+    return parsed.isoformat() if parsed else None
+
+
+def _status(value):
+    s = str(value).strip().lower()
+    return 'withdrawn' if s in YES else 'observed' if s in NO else 'unknown'
+
+
+def _observation(row):
+    return _parse_observed_at(row.get('last_checked_at')) or _parse_observed_at(row.get('checked_at')) or _parse_observed_at(row.get('parsed_at'))
+
+
+def _timestamp(value):
+    return datetime.fromisoformat(value).timestamp() if value else -math.inf
+
+
+@dataclass(slots=True, frozen=True)
+class Record:
+    offer_id: str
+    source: str
+    address: str
+    url: str
+    status: Status
+    observed_at: str | None
+    price: float | None
+    latitude: float | None
+    longitude: float | None
+    rooms: int | None
+    area_total: float | None
+    floor: int | None
+    year: int | None
+    floors: int | None
+    house_type: str | None
+    is_share: bool
+
+    def as_response(self, city: City, distance=None):
+        return ListingSnapshot(city=city, offer_id=self.offer_id, source=self.source, address=self.address,
+            url=self.url, status=self.status, observed_at=self.observed_at, price=self.price,
+            latitude=self.latitude, longitude=self.longitude, rooms=self.rooms, area_total=self.area_total,
+            floor=self.floor, house=HouseFields(building_year=self.year, floors_total=self.floors,
+                                               building_type=self.house_type), distance_km=distance)
+
+
+def _grid(lat, lon):
+    return math.floor(lat / GRID), math.floor(lon / GRID)
+
+
+def _km(lat, lon, other_lat, other_lon):
+    a = math.sin(math.radians(other_lat - lat) / 2) ** 2
+    a += math.cos(math.radians(lat)) * math.cos(math.radians(other_lat)) * math.sin(math.radians(other_lon - lon) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(min(1, a)))
+
+
+class Catalog:
+    def __init__(self, path: Path, observations: tuple[Path, ...]):
+        self.by_id = {}
+        self._by_address = None
+        self._spatial = None
+        self._index_lock = Lock()
+        updates = {}
+        for p in observations:
+            if not p.is_file():
+                continue
+            with p.open(encoding='utf-8') as file:
+                for line in file:
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(row, dict):
+                        continue
+                    key = (str(row.get('source') or ''), str(row.get('offer_id') or ''))
+                    stamp = _observation(row)
+                    if key[1] and stamp:
+                        observed = stamp.timestamp()
+                        previous = updates.get(key)
+                        if previous is None or observed > previous[0]:
+                            updates[key] = (observed, stamp, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
+        with path.open(encoding='utf-8-sig', newline='') as file:
+            reader = csv.reader(file)
+            projection = [(i, name) for i, name in enumerate(next(reader, ())) if name in COLUMN_NAMES]
+            for values in reader:
+                row = {name: values[i] for i, name in projection if i < len(values)}
+                parsed = listing_key(row.get('url') or '')
+                if not parsed:
+                    continue
+                key, href = parsed
+                address = str(row.get('address') or '').strip()
+                if not address:
+                    continue
+                y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
+                state, stamp, price = _status(row.get('is_closed')), _observation(row), _number(row.get('price'), 1, 1e11)
+                time = stamp.timestamp() if stamp else -math.inf
+                update = updates.get(key) or updates.get(('', key[1]))
+                if update and update[0] > time:
+                    time, stamp = update[0], update[1]
+                    price = update[2] or price
+                    if update[3] != 'unknown':
+                        state = update[3]
+                old = self.by_id.get(key)
+                if old is not None and time < _timestamp(old.observed_at):
+                    continue
+                self.by_id[key] = Record(key[1], key[0], address, href, state, stamp.isoformat() if stamp else None, price, y, x,
+                    _number(row.get('rooms'), 0, 10, True), _number(row.get('area_total'), 10, 500),
+                    _number(row.get('floor'), 1, 100, True), _number(row.get('building_year'), 1850, 2030, True),
+                    _number(row.get('floors_total'), 1, 100, True), HOUSE_TYPES.get(str(row.get('building_type') or '').lower()),
+                    str(row.get('is_share') or '').lower() in YES)
+
+    @property
+    def by_address(self):
+        if self._by_address is None:
+            with self._index_lock:
+                if self._by_address is None:
+                    index = defaultdict(list)
+                    for entry in self.by_id.values():
+                        if not entry.is_share:
+                            index[_address(entry.address)].append(entry)
+                    self._by_address = index
+        return self._by_address
+
+    @property
+    def spatial(self):
+        if self._spatial is None:
+            with self._index_lock:
+                if self._spatial is None:
+                    index = defaultdict(list)
+                    for entry in self.by_id.values():
+                        if not entry.is_share and entry.latitude is not None and entry.longitude is not None:
+                            index[_grid(entry.latitude, entry.longitude)].append(entry)
+                    self._spatial = index
+        return self._spatial
+
+    def house(self, query):
+        matches = self.by_address.get(_address(query), ())
+        def unique(name):
+            values = {v for entry in matches if (v := getattr(entry, name)) is not None}
+            return next(iter(values)) if len(values) == 1 else None
+        return HouseFields(building_year=unique('year'), floors_total=unique('floors'), building_type=unique('house_type'))
+
+    def nearby(self, city, lat, lon, area, rooms, exclude_id, exclude_source):
+        cell_y, cell_x = _grid(lat, lon)
+        # The cell radius covers at least 1.5 km in the supported latitude band.
+        found = []
+        tolerance = max(8, area * .2)
+        for y in range(cell_y - 2, cell_y + 3):
+            for x in range(cell_x - 2, cell_x + 3):
+                for row in self.spatial.get((y, x), ()):
+                    if row.status != 'observed' or not row.observed_at or not row.price or row.rooms != rooms or row.area_total is None:
+                        continue
+                    if row.offer_id == exclude_id and (not exclude_source or row.source == exclude_source):
+                        continue
+                    delta = abs(row.area_total - area)
+                    if delta > tolerance:
+                        continue
+                    distance = _km(lat, lon, row.latitude, row.longitude)
+                    if distance <= RADIUS_KM:
+                        found.append((distance, delta, row))
+        def fingerprint(row):
+            return (_address(row.address), row.rooms, row.area_total, row.floor, row.price)
+        sources = (exclude_source,) if exclude_source else ('yandex', 'avito', 'cian')
+        seen = {fingerprint(item) for source in sources
+                if exclude_id and (item := self.by_id.get((source, exclude_id))) is not None}
+        result = []
+        for distance, _, row in sorted(found, key=lambda x: (x[0], x[1], -_timestamp(x[2].observed_at), x[2].source, x[2].offer_id)):
+            key = fingerprint(row)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(row.as_response(city, round(distance, 2)))
+            if len(result) == 5:
+                break
+        return ComparablesResponse(items=result)
+
+
+_cache = {}
+_locks = {c: Lock() for c in ('moscow', 'spb', 'saratov')}
+
+
+def _file_signature(path: Path):
+    # Detect replacements and same-size rewrites even when mtime was restored.
+    try:
+        state = path.stat()
+    except FileNotFoundError:
+        return None
+    return state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns
+
+
+def _catalog(city: City):
+    data = ROOT / 'processed' / city / 'enriched_listings.csv'
+    logs = tuple(ROOT / folder / city / 'actuality_state.jsonl' for folder in ('processed', 'raw'))
+    if not data.is_file():
+        raise HTTPException(503, 'Локальная выгрузка города недоступна.')
+    try:
+        signature = tuple(_file_signature(p) for p in (data, *logs))
+        with _locks[city]:
+            cached = _cache.get(city)
+            if cached and cached[0] == signature:
+                return cached[1]
+            index = Catalog(data, logs)
+            _cache[city] = (signature, index)
+            return index
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise HTTPException(503, 'Не удалось прочитать локальную выгрузку.') from exc
+
+
+@router.get('/building', response_model=HouseFields, response_model_exclude_none=True)
+def get_building(city: City, address: str = Query(min_length=3, max_length=240)):
+    return _catalog(city).house(address)
+
+
+@router.get('/listing', response_model=ListingSnapshot)
+def find_listing(city: City, url: str = Query(min_length=8, max_length=1200)):
+    key = listing_key(url)
+    if not key:
+        raise HTTPException(422, 'Вставьте прямую HTTPS-ссылку на объявление Яндекс Недвижимости, Авито или Циан.')
+    missing = 0
+    for candidate in (city, *(c for c in ('moscow', 'spb', 'saratov') if c != city)):
+        try:
+            snapshot = _catalog(candidate).by_id.get(key[0])
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            missing += 1
+            continue
+        if snapshot:
+            return snapshot.as_response(candidate)
+    if missing:
+        raise HTTPException(503, 'Не удалось проверить все локальные выгрузки. Параметры можно заполнить вручную.')
+    raise HTTPException(404, 'Объявление не найдено в локальных выгрузках. Параметры можно заполнить вручную.')
+
+
+@router.get('/nearby', response_model=ComparablesResponse)
+def get_nearby(city: City, latitude: float = Query(ge=45, le=65), longitude: float = Query(ge=25, le=55),
+    area: float = Query(ge=10, le=500), rooms: int = Query(ge=0, le=10),
+    exclude_id: str | None = Query(None, max_length=64), exclude_source: str | None = Query(None, max_length=16)):
+    return _catalog(city).nearby(city, latitude, longitude, area, rooms, exclude_id, exclude_source)

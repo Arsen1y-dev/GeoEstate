@@ -1,10 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, FileText, History, RotateCcw, SlidersHorizontal, Wand2, X } from 'lucide-react';
-import { ApartmentInput, ValuationPrefill } from '../types';
-import { predictPrice, explainPrice } from '../api';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, ChevronDown, FileText, Heart, History, Link2, RotateCcw, SlidersHorizontal, Wand2, X } from 'lucide-react';
+import { ApartmentInput, ListingReference, RadarEstimate, ValuationPrefill } from '../types';
+import { predictPrice, explainPrice, fetchBuilding, fetchListingSnapshot } from '../api';
 import { AddressSearch, type Place } from './AddressSearch';
 import { ValuationResult, type Estimate } from './ValuationResult';
 import { formatRub } from '../utils/format';
+import { addEstimate, estimateWithSellerPrice, observationDate, presentationPrice, readEstimateHistory, sellerPriceForComparison, writeEstimateHistory } from '../utils/valuationPresentation';
+import { estimateFavoriteKey, setEstimateFavorite, useFavoriteEstimates } from '../utils/favoriteEstimates';
+import { readValuationDraft, writeValuationDraft } from '../utils/valuationDraft';
+import { matchedRadarEstimate } from '../utils/listingReview';
+import { sameListingAddress } from '../utils/addressSearch';
+import { useGeoEstate } from '../context/GeoEstateContext';
+const PointPicker = lazy(() => import('./ValuationPointPicker').then(module => ({ default: module.ValuationPointPicker })));
 import './valuation.css';
 
 interface DistrictPreset {
@@ -52,6 +59,8 @@ const CITY_SUGGESTIONS = Object.fromEntries(
 );
 
 const LOCATION_ERROR = 'Выберите адрес, район или станцию из подсказок.';
+const CALCULATION_ERROR = 'Не удалось получить оценку. Проверьте подключение и повторите расчёт.';
+const LOCATION_RESET = 'Местоположение изменилось. Параметры прежней квартиры и цена продавца сброшены.';
 const NLP_TAG_OPTIONS: Array<{ id: string; label: string; isDiscount?: boolean }> = [
   { id: 'nlp_view_panoramic', label: 'Панорамные окна в пол' },
   { id: 'nlp_view_water_or_kremlin', label: 'Вид на набережную / воду' },
@@ -72,12 +81,14 @@ interface ValuationCalculatorProps {
   prefillData?: ValuationPrefill | null;
   onClearPrefill?: () => void;
   onOpenMap: (point?: [number, number]) => void;
+  onReturnToOffer?: () => void;
+  offerRestoreStatus?: 'loading' | 'unavailable';
 }
 
-function example(city: string): ApartmentInput {
+function emptyDraft(city: string): ApartmentInput {
   const { lat, lon } = CITY_PRESETS[city][0];
   return {
-    city, latitude: lat, longitude: lon, rooms: 2, area_total: 62,
+    city, latitude: lat, longitude: lon, rooms: 2, area_total: 0,
     renovation: 'other', building_type: 'other', bathroom_type: 'other', windows: 'both',
     has_furniture: false, has_appliances: false, has_passenger_elevator: false,
     has_freight_elevator: false, parking_underground: false, deal_direct: false,
@@ -85,27 +96,66 @@ function example(city: string): ApartmentInput {
   };
 }
 
+function sameLocationPoint(input: ApartmentInput, city: string, latitude: number, longitude: number) {
+  return input.city === city && Math.abs(input.latitude - latitude) < 1e-8 && Math.abs(input.longitude - longitude) < 1e-8;
+}
+
 export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
-  selectedCity, prefillData, onClearPrefill, onOpenMap,
+  selectedCity, prefillData, onClearPrefill, onOpenMap, onReturnToOffer, offerRestoreStatus,
 }) => {
-  const [formData, updateForm] = useState(() => example(selectedCity));
-  const [locationLabel, setLocationLabel] = useState(CITY_PRESETS[selectedCity][0].name);
-  const [locationDraft, setLocationDraft] = useState(false);
+  const { actions } = useGeoEstate();
+  const [initialDraft] = useState(() => readValuationDraft(selectedCity));
+  const [formData, updateForm] = useState(() => ({ ...emptyDraft(selectedCity), ...initialDraft?.input }));
+  const [locationLabel, setLocationLabel] = useState(initialDraft?.label ?? '');
+  const [locationQuery, setLocationQuery] = useState(initialDraft?.query ?? '');
+  const locationDraft = locationQuery !== locationLabel;
+  const [hasConfirmedPoint, setHasConfirmedPoint] = useState(initialDraft?.hasPoint ?? false);
+  const [manualDraft, setManualDraft] = useState(true);
   const [locationRevision, setLocationRevision] = useState(0);
-  const [listingPrice, setListingPrice] = useState<number>();
+  const [listingPrice, setListingPrice] = useState<number | undefined>(initialDraft?.price);
+  const [radarEstimate, setRadarEstimate] = useState<RadarEstimate>();
   const [result, setResult] = useState<Estimate | null>(null);
-  const [history, setHistory] = useState<Estimate[]>([]);
+  const [history, setHistory] = useState(readEstimateHistory);
+  const favorites = useFavoriteEstimates();
+  const comparisonPrice = sellerPriceForComparison(listingPrice);
+  const favoriteEstimate = result && !locationDraft && (listingPrice == null || comparisonPrice != null)
+    ? estimateWithSellerPrice(result, comparisonPrice) : null;
+  const favorite = favoriteEstimate && favorites.find(entry => entry.key === estimateFavoriteKey(favoriteEstimate));
+  const updateFavorite = !!favorite && favorite.estimate.price !== favoriteEstimate?.price;
+  const [listingReference, setListingReference] = useState<ListingReference>();
+  const [importUrl, setImportUrl] = useState('');
+  const [importState, setImportState] = useState<{ phase: 'idle' | 'loading' | 'error' | 'success'; message?: string }>({ phase: 'idle' });
+  const [pointPicker, setPointPicker] = useState<{ initialPoint?: [number, number] }>();
+  const [houseHint, setHouseHint] = useState('');
+  const [locationNotice, setLocationNotice] = useState('');
+  const buildingRequest = useRef<AbortController | null>(null);
+  const listingRequest = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
+  const [waitingForFactors, setWaitingForFactors] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const details = useRef<HTMLDetailsElement>(null);
   const results = useRef<HTMLElement>(null);
 
+  // Wait for React to commit the result before scrolling: on a short page an early scroll stops at the old end of the form.
+  const [revealRequest, setRevealRequest] = useState(0);
+  useEffect(() => {
+    if (!revealRequest || !window.matchMedia('(max-width: 899px)').matches) return;
+    const frame = requestAnimationFrame(() => {
+      if (revealRequest !== requestId.current || !results.current?.getClientRects().length) return;
+      results.current.focus({ preventScroll: true });
+      results.current.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [revealRequest]);
+
   function invalidate() {
     requestId.current++;
     setResult(null);
+    setRadarEstimate(undefined);
     setLoading(false);
+    setWaitingForFactors(false);
     setError(null);
   }
 
@@ -114,87 +164,147 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
     updateForm(next);
   }
 
-  function restore(input: ApartmentInput, label: string, price?: number) {
+  function restore(input: ApartmentInput, label: string, price?: number, reference?: ListingReference,
+    options?: { moved?: boolean; keepImport?: boolean; hasPoint?: boolean; keepAddressFocus?: boolean; manual?: boolean; query?: string }) {
+    buildingRequest.current?.abort();
+    buildingRequest.current = null;
+    if (!options?.keepImport) {
+      listingRequest.current?.abort();
+      listingRequest.current = null;
+      setImportUrl('');
+      setImportState({ phase: 'idle' });
+    }
+    setHouseHint('');
+    setLocationNotice(options?.moved ? LOCATION_RESET : '');
+    setListingReference(reference);
     setFormData(input);
     setLocationLabel(label);
-    setLocationDraft(!label);
-    setLocationRevision(value => value + 1);
+    setLocationQuery(options?.query ?? label);
+    setManualDraft(options?.manual ?? !reference);
+    setHasConfirmedPoint(options?.hasPoint ?? !!label);
+    if (!options?.keepAddressFocus) setLocationRevision(value => value + 1);
     setListingPrice(price);
     if (details.current) details.current.open = false;
   }
 
-  async function calculate(input: ApartmentInput, label: string, price?: number, manual = false) {
+  async function calculate(input: ApartmentInput, label: string, price?: number) {
     const id = ++requestId.current;
     setLoading(true);
+    setWaitingForFactors(false);
     setError(null);
     try {
       const { city, latitude, longitude, rooms, area_total, nlp_tags, ...details } = input;
-      const defaults = example(selectedCity);
+      const defaults = emptyDraft(selectedCity);
       const hasDetails = nlp_tags?.length || (Object.keys(details) as Array<keyof typeof details>).some(key =>
         key !== 'is_studio' && details[key] != null && details[key] !== defaults[key]
       );
       const payload = hasDetails
         ? { ...input, is_studio: rooms === 0 }
         : { city, latitude, longitude, rooms, area_total, is_studio: rooms === 0 };
-      const [prediction, explanation] = await Promise.all([
-        predictPrice(payload), explainPrice(payload).catch(() => null),
-      ]);
+      const pendingExplanation = explainPrice(payload).catch(() => null);
+      const prediction = await predictPrice(payload);
       if (id !== requestId.current) return;
-      const item = { input, label, price, prediction, explanation };
+      const item: Estimate = {
+        input, label, price, prediction, explanation: null, savedAt: Date.now(), listingReference,
+        radarEstimate: matchedRadarEstimate(radarEstimate ?? result?.radarEstimate, listingReference, selectedCity),
+      };
+      setRadarEstimate(undefined);
       setResult(item);
-      setHistory(prev => [item, ...prev.filter(old => old.input !== input)].slice(0, 10));
-      if (manual && results.current?.getClientRects().length && window.matchMedia('(max-width: 899px)').matches) {
-        results.current?.focus({ preventScroll: true });
-        results.current?.scrollIntoView({ block: 'start' });
-      }
+      setHistory(prev => addEstimate(prev, item));
+      setWaitingForFactors(true);
+      void pendingExplanation.then(explanation => {
+        if (id !== requestId.current) return;
+        setWaitingForFactors(false);
+        if (!explanation) return;
+        const complete = { ...item, explanation };
+        setResult(current => current === item ? complete : current);
+        setHistory(previous => previous.map(entry => entry === item ? complete : entry));
+      });
+      setRevealRequest(requestId.current);
     } catch {
-      if (id === requestId.current) setError('Не удалось получить оценку. Проверьте подключение и повторите расчёт.');
+      if (id === requestId.current) setError(CALCULATION_ERROR);
     } finally {
       if (id === requestId.current) setLoading(false);
     }
   }
 
-  function resetExample() {
-    const input = example(selectedCity);
-    const label = CITY_PRESETS[selectedCity][0].name;
-    restore(input, label);
-    void calculate(input, label);
+  function resetForm() {
+    writeValuationDraft(selectedCity);
+    restore(emptyDraft(selectedCity), '');
+  }
+
+  function restoreManualDraft() {
+    const saved = readValuationDraft(selectedCity);
+    restore({ ...emptyDraft(selectedCity), ...saved?.input }, saved?.label ?? '', saved?.price, undefined,
+      { query: saved?.query, hasPoint: saved?.hasPoint });
   }
 
   useEffect(() => {
-    if (formData.city !== selectedCity) {
-      const { name, lat, lon } = CITY_PRESETS[selectedCity][0];
-      restore({ ...formData, city: selectedCity, latitude: lat, longitude: lon }, name);
-    }
-  }, [selectedCity]);
+    if (!prefillData && formData.city !== selectedCity) restoreManualDraft();
+  }, [selectedCity, prefillData]);
 
   useEffect(() => {
-    if (prefillData) return;
-    const initial = window.setTimeout(() => {
-      void calculate(formData, locationLabel);
-    }, 0);
-    return () => { window.clearTimeout(initial); requestId.current++; };
+    const city = formData.city;
+    if (!manualDraft || !city || city !== selectedCity) return;
+    const defaults = emptyDraft(city);
+    const changed = Object.entries(formData).some(([key, value]) => key !== 'nlp_tags' && value !== defaults[key as keyof ApartmentInput])
+      || !!formData.nlp_tags?.length || !!locationQuery || !!locationLabel || listingPrice != null;
+    writeValuationDraft(city, changed ? { input: formData, label: locationLabel, query: locationQuery,
+      hasPoint: hasConfirmedPoint, price: listingPrice } : undefined);
+  }, [selectedCity, manualDraft, formData, locationLabel, locationQuery, listingPrice, hasConfirmedPoint]);
+
+  useEffect(() => () => {
+    requestId.current++;
+    buildingRequest.current?.abort();
+    listingRequest.current?.abort();
   }, []);
+
+  useEffect(() => { writeEstimateHistory(history); }, [history]);
+
+  useEffect(() => () => { listingRequest.current?.abort(); }, [selectedCity]);
 
   useEffect(() => {
     if (!prefillData) return;
-    const { locationLabel: label, listingPrice: price, ...apartment } = prefillData;
-    const hasLocation = apartment.latitude != null && apartment.longitude != null;
-    const input = { ...(price != null ? example(selectedCity) : formData), ...apartment };
-    const pointLabel = 'Точка на карте · ' + input.latitude.toFixed(4) + ', ' + input.longitude.toFixed(4);
-    restore(input, hasLocation ? label || pointLabel : '', price ?? (!locationLabel ? listingPrice : undefined));
-    if (price != null && hasLocation && input.area_total >= 10 && input.area_total <= 500 &&
-        input.rooms >= 0 && input.rooms <= 10 && (!input.floor || !input.floors_total || input.floor <= input.floors_total)) {
-      void calculate(input, label || pointLabel, price);
+    const { locationLabel: label, listingPrice: price, radarEstimate: snapshot, listingReference: reference, restoredEstimate: saved, listingImport, ...apartment } = prefillData;
+    if (saved) {
+      restore(saved.input, saved.label, saved.price, saved.listingReference, { manual: false });
+      setResult(saved);
+      setRevealRequest(requestId.current);
+      onClearPrefill?.();
+      return;
     }
+    const fromListing = reference != null || price != null || snapshot != null;
+    const hasLocation = apartment.latitude != null && apartment.longitude != null;
+    const nextCity = apartment.city ?? selectedCity;
+    const destinationDraft = formData.city !== nextCity ? readValuationDraft(nextCity) : undefined;
+    if (!fromListing && locationLabel && hasConfirmedPoint && hasLocation &&
+        sameLocationPoint(formData, nextCity, apartment.latitude!, apartment.longitude!)) {
+      if (locationDraft) {
+        setLocationQuery(locationLabel);
+        setError(message => message === LOCATION_ERROR ? null : message);
+        setLocationRevision(value => value + 1);
+      }
+      onClearPrefill?.();
+      return;
+    }
+    const sameCity = formData.city === nextCity;
+    const moved = !fromListing && !!(sameCity ? locationLabel || listingReference : destinationDraft?.label);
+    const cityDraft = sameCity ? formData : { ...emptyDraft(nextCity), ...destinationDraft?.input };
+    const base = moved || fromListing ? emptyDraft(nextCity) : cityDraft;
+    const input = { ...base, ...apartment };
+    const pointLabel = 'Точка на карте · ' + input.latitude.toFixed(4) + ', ' + input.longitude.toFixed(4);
+    restore(input, hasLocation ? label || pointLabel : label || '', fromListing ? price : moved ? undefined : sameCity ? listingPrice : destinationDraft?.price, reference, { moved, keepImport: listingImport, hasPoint: hasLocation, manual: !fromListing });
+    setRadarEstimate(snapshot);
+    if (snapshot && onReturnToOffer) setRevealRequest(requestId.current);
     onClearPrefill?.();
   }, [prefillData]);
 
   function handleCalculate(event: React.FormEvent) {
     event.preventDefault();
     let issue: [string, string] | undefined;
-    if (locationDraft || !locationLabel) issue = ['calc-location', LOCATION_ERROR];
+    if (locationDraft || !locationLabel || !hasConfirmedPoint) issue = ['calc-location', LOCATION_ERROR];
     else if (formData.area_total < 10 || formData.area_total > 500) issue = ['calc-area', 'Укажите площадь от 10 до 500 м².'];
+    else if (listingPrice != null && comparisonPrice == null) issue = ['calc-seller-price', 'Укажите цену продавца целым числом от 1 ₽ или оставьте поле пустым.'];
     else if (formData.floor && formData.floors_total && formData.floor > formData.floors_total) {
       issue = ['calc-floor', 'Этаж квартиры не может быть выше этажности дома.'];
     }
@@ -203,14 +313,113 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
       document.getElementById(issue[0])?.focus();
       return;
     }
-    if (!loading) void calculate(formData, locationLabel, listingPrice, true);
+    if (!loading) {
+      if (buildingRequest.current && !buildingRequest.current.signal.aborted) {
+        buildingRequest.current.abort();
+        setHouseHint(message => message === 'Проверяем сведения о доме…' ? '' : message);
+      }
+      void calculate(formData, locationLabel, comparisonPrice);
+    }
   }
 
-  function selectLocation([label, latitude, longitude]: Place) {
-    if (locationLabel) setListingPrice(undefined);
-    setLocationLabel(label);
-    setLocationDraft(false);
-    setFormData({ ...formData, latitude, longitude });
+  function selectLocation([label, latitude, longitude, kind]: Place) {
+    const same = hasConfirmedPoint && locationLabel === label && sameLocationPoint(formData, selectedCity, latitude, longitude);
+    if (same) {
+      setLocationQuery(locationLabel);
+      return;
+    }
+    const confirmingListing = !!listingReference && kind === 'address' && sameListingAddress(locationLabel, label);
+    if (confirmingListing) {
+      // An exact address can supply missing coordinates without replacing
+      // the listing; keep the original coordinates and snapshot if present.
+      setLocationLabel(label);
+      setLocationQuery(label);
+      if (!hasConfirmedPoint) {
+        setHasConfirmedPoint(true);
+        updateForm(current => ({ ...current, latitude, longitude }));
+      }
+      return;
+    }
+    const moved = !!(locationLabel || listingReference);
+    // A selected address belongs to a specific property. Retain the form only for
+    // the initial location choice; an existing property's inputs must not cross over.
+    const next = moved || formData.city !== selectedCity ? emptyDraft(selectedCity) : formData;
+    restore({ ...next, latitude, longitude }, label, moved ? undefined : listingPrice, undefined, { moved, keepAddressFocus: true });
+    if (kind !== 'address') return;
+    const controller = new AbortController();
+    buildingRequest.current = controller;
+    setHouseHint('Проверяем сведения о доме…');
+    void fetchBuilding(selectedCity, label, controller.signal).then(house => {
+      if (controller.signal.aborted) return;
+      const year = typeof house.building_year === 'number' && Number.isInteger(house.building_year) && house.building_year >= 1850 && house.building_year <= 2030 ? house.building_year : undefined;
+      const floors = typeof house.floors_total === 'number' && Number.isInteger(house.floors_total) && house.floors_total >= 1 && house.floors_total <= 100 ? house.floors_total : undefined;
+      const type = typeof house.building_type === 'string' && ['panel', 'brick', 'monolith'].includes(house.building_type) ? house.building_type : undefined;
+      updateForm(current => {
+        if (!sameLocationPoint(current, selectedCity, latitude, longitude)) return current;
+        return {
+          ...current,
+          building_year: current.building_year ?? year,
+          floors_total: current.floors_total ?? floors,
+          building_type: current.building_type == null || current.building_type === 'other' ? type ?? current.building_type : current.building_type,
+        };
+      });
+      setHouseHint(year != null || floors != null || type
+        ? 'Сведения о доме взяты из локальной выгрузки. Их можно исправить.'
+        : 'В локальной выгрузке нет однозначных сведений о доме.');
+    }).catch(() => {
+      if (!controller.signal.aborted) setHouseHint('Сведения о доме недоступны. Поля можно заполнить вручную.');
+    }).finally(() => {
+      if (buildingRequest.current === controller) buildingRequest.current = null;
+    });
+  }
+
+  function applyPoint([latitude, longitude]: [number, number]) {
+    setPointPicker(undefined);
+    if (locationLabel && hasConfirmedPoint && sameLocationPoint(formData, selectedCity, latitude, longitude)) {
+      if (locationDraft) {
+        setLocationQuery(locationLabel);
+        setError(message => message === LOCATION_ERROR ? null : message);
+        setLocationRevision(value => value + 1);
+      }
+      return;
+    }
+    const moved = !!(locationLabel || listingReference);
+    const next = moved || formData.city !== selectedCity ? emptyDraft(selectedCity) : formData;
+    restore({ ...next, latitude, longitude }, `Точка на карте · ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`, moved ? undefined : listingPrice, undefined, { moved });
+  }
+
+  async function importListing() {
+    listingRequest.current?.abort();
+    let url: URL;
+    try {
+      url = new URL(importUrl.trim());
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 1200) throw new Error();
+    } catch {
+      setImportState({ phase: 'error', message: 'Вставьте прямую HTTPS-ссылку на объявление.' });
+      return;
+    }
+    const controller = new AbortController();
+    listingRequest.current = controller;
+    setImportState({ phase: 'loading' });
+    try {
+      const record = await fetchListingSnapshot(selectedCity, url.origin + url.pathname, controller.signal);
+      if (controller.signal.aborted) return;
+      if (typeof record?.offer_id !== 'string' || typeof record.address !== 'string' || !CITY_PRESETS[record.city]) {
+        throw new Error('В локальной выгрузке нет пригодных параметров объявления.');
+      }
+      const reference: ListingReference = { offerId: record.offer_id, source: record.source, observedAt: record.observed_at, status: record.status };
+      setImportState({ phase: 'success', message: record.status === 'withdrawn' ? 'Найден снимок снятого объявления.' : 'Параметры взяты из локальной выгрузки.' });
+      actions.openInCalculator({ city: record.city, locationLabel: record.address, listingPrice: record.price ?? undefined, listingImport: true,
+        ...(record.rooms != null ? { rooms: record.rooms } : {}), ...(record.area_total != null ? { area_total: record.area_total } : {}),
+        ...(record.latitude != null && record.longitude != null ? { latitude: record.latitude, longitude: record.longitude } : {}),
+        floor: record.floor ?? undefined, building_year: record.house?.building_year ?? undefined,
+        floors_total: record.house?.floors_total ?? undefined, building_type: record.house?.building_type ?? 'other', listingReference: reference,
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) setImportState({ phase: 'error', message: error instanceof Error ? error.message : 'Не удалось прочитать локальную выгрузку.' });
+    } finally {
+      if (listingRequest.current === controller) listingRequest.current = null;
+    }
   }
 
   function setArea(area: number) {
@@ -223,10 +432,11 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   }
 
   function fillSampleDescription() {
-    setFormData({ ...formData, description: 'Видовая квартира с панорамными окнами в пол и видом на набережную. Мастер-спальня со своим санузлом и гардеробной комнатой. Дизайнерский ремонт, закрытая территория с консьержем и охраной. Один взрослый собственник, свободная продажа.' });
+    setFormData({ ...formData, description: 'Панорамные окна выходят на набережную. У спальни отдельный санузел и гардеробная. Дизайнерский ремонт. В доме есть консьерж. Один собственник, прямая продажа.' });
   }
 
   const recent = history.filter(item => item.input.city === selectedCity);
+  const observed = observationDate(listingReference?.observedAt);
   const numericFields = [
     ['floor', 'Этаж', 'calc-floor', 1, 100],
     ['floors_total', 'Этажей в доме', 'calc-floors-total', 1, 100],
@@ -234,8 +444,8 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   ] as const;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div className="flex items-center justify-between gap-2 mb-6">
+    <div className="workspace-width screen screen-calc">
+      <div className="screen-heading">
         <h1>Оценка квартиры</h1>
         <button className="history-button" type="button" onClick={() => dialog.current?.showModal()}>
           <History size={17} /> История
@@ -246,34 +456,42 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
           <h2 id="history-title">История оценок</h2>
           <button type="button" className="theme-control rounded-full grid place-items-center" aria-label="Закрыть" onClick={() => dialog.current?.close()}><X size={18} /></button>
         </div>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">Последние расчёты для выбранного города в этой вкладке. Выберите оценку, чтобы вернуть параметры и результат.</p>
+        <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">Последние расчёты для выбранного города. Нажмите на запись, чтобы восстановить результат.</p>
         {!recent.length && <p>Пока нет расчётов.</p>}
         {recent.map((item, index) => (
           <button key={index} type="button" className="history-entry" onClick={() => {
-            restore(item.input, item.label, item.price);
+            restore(item.input, item.label, item.price, item.listingReference, { manual: false });
             setResult(item);
             dialog.current?.close();
+            setRevealRequest(requestId.current);
           }}>
-            <span>{item.label}<small className="block">{item.input.rooms ? item.input.rooms + ' комн.' : 'Студия'} · {item.input.area_total} м²</small></span>
-            <strong>{formatRub(item.prediction.predicted_price)}</strong>
+            <span>{item.label}<small className="block">{item.input.rooms ? item.input.rooms + ' комн.' : 'Студия'} · {item.input.area_total} м² · {observationDate(item.savedAt)}</small></span>
+            <strong>{formatRub(presentationPrice(item.prediction.predicted_price, item.prediction.predicted_price, item.prediction.predicted_price).price)}</strong>
           </button>
         ))}
       </dialog>
       <div className="valuation-grid">
-        <form className="calc-form panel" onSubmit={handleCalculate}>
-          <div className="flex items-center justify-between gap-2">
+        <form id="valuation-editor" className="calc-form panel" onSubmit={handleCalculate}>
+          <div className="calc-form-heading">
             <h2>Параметры</h2>
-            <button type="button" onClick={resetExample} className="link-action">
+            <button type="button" onClick={resetForm} className="link-action">
               <RotateCcw size={15} /> Сбросить
             </button>
           </div>
-          <AddressSearch key={locationRevision} city={selectedCity} selectedLabel={locationLabel}
-            suggestions={CITY_SUGGESTIONS[selectedCity]} onSelect={selectLocation} onOpenMap={() => onOpenMap(locationDraft ? undefined : [formData.latitude, formData.longitude])}
+          <AddressSearch key={locationRevision} city={selectedCity} selectedLabel={locationLabel} initialQuery={locationQuery} onQueryChange={setLocationQuery}
+            suggestions={CITY_SUGGESTIONS[selectedCity]} onSelect={selectLocation} onOpenMap={() => setPointPicker({ initialPoint: !hasConfirmedPoint || locationDraft ? undefined : [formData.latitude, formData.longitude] })}
+            invalid={error === LOCATION_ERROR} errorId="calc-error" submitOnUnmatchedEnter
             onDraftChange={draft => {
-              if (draft) invalidate();
-              else setError(message => message === LOCATION_ERROR ? null : message);
-              setLocationDraft(draft);
+              if (draft && listingRequest.current) {
+                listingRequest.current.abort();
+                listingRequest.current = null;
+                setImportState({ phase: 'idle' });
+              }
+              setError(message => message === LOCATION_ERROR ? null : message);
             }} />
+          {!manualDraft && <button type="button" className="link-action" onClick={restoreManualDraft}>Вернуться к черновику</button>}
+          {locationNotice && <p className="valuation-help" role="status">{locationNotice}</p>}
+          {houseHint && !locationDraft && <p className="valuation-help" role="status">{houseHint}</p>}
           <fieldset className="min-w-0">
             <legend className="mb-2">Количество комнат</legend>
             <div className="room-control">
@@ -305,9 +523,32 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
             </div>
             <input type="range" min="10" max="500" step="1" aria-label="Площадь на шкале, м²"
               style={{ '--fill': Math.min(100, Math.max(0, (formData.area_total - 10) / 4.9)) + '%' } as React.CSSProperties}
-              className="area-slider" value={formData.area_total} onChange={event => setArea(Number(event.target.value))} />
-            <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400"><span>10 м²</span><span>500 м²</span></div>
+              className="area-slider" value={formData.area_total || 10} onChange={event => setArea(Number(event.target.value))} />
+            <div className="area-scale"><span>10 м²</span><span>500 м²</span></div>
           </div>
+          <div>
+            <label htmlFor="calc-seller-price">Цена продавца, ₽ <span className="valuation-help">необязательно</span></label>
+            <input id="calc-seller-price" className="calc-field px-3 mt-2" type="number" min="1" max="100000000000" step="1" inputMode="numeric" placeholder="Для сравнения с оценкой"
+              value={listingPrice ?? ''} onChange={event => setListingPrice(event.target.value ? Number(event.target.value) : undefined)} />
+            {listingReference && <p className="valuation-help mt-1">{listingReference.status === 'withdrawn' ? 'Снято с публикации. ' : ''}{observed ? `Снимок объявления от ${observed}.` : 'Дата снимка неизвестна.'}</p>}
+          </div>
+          <details className="listing-import">
+            <summary><Link2 size={16} aria-hidden="true" /> Вставить ссылку на объявление <ChevronDown size={16} aria-hidden="true" /></summary>
+            <div className="listing-import-body">
+              <label htmlFor="calc-listing-url">Ссылка на объявление</label>
+              <input id="calc-listing-url" type="text" inputMode="url" className="calc-field px-3" placeholder="https://…" value={importUrl}
+                onChange={event => { listingRequest.current?.abort(); setImportState({ phase: 'idle' }); setImportUrl(event.target.value); }}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (importState.phase !== 'loading') void importListing(); } }} />
+              <button type="button" className="control-button" disabled={!importUrl.trim() || importState.phase === 'loading'} onClick={() => void importListing()}>{importState.phase === 'loading' ? 'Ищем в выгрузке…' : 'Заполнить из объявления'}</button>
+              {importState.message ? <p role={importState.phase === 'error' ? 'alert' : 'status'} className="valuation-help">{importState.message}</p> : <p className="valuation-help">Поиск по сохранённым объявлениям, без обращения к площадке.</p>}
+            </div>
+          </details>
+          <details className="group" ref={details}>
+            <summary className="cursor-pointer list-none flex items-center gap-2">
+              <SlidersHorizontal size={17} /> Дополнительные параметры
+              <ChevronDown size={17} className="ml-auto group-open:rotate-180 transition-transform" />
+            </summary>
+            <div className="pt-4 space-y-5">
           <div className="floor-fields">
             {numericFields.map(([key, title, id, min, max]) => (
               <label key={key} htmlFor={id}>{title}
@@ -317,12 +558,6 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
               </label>
             ))}
           </div>
-          <details className="group" ref={details}>
-            <summary className="cursor-pointer list-none flex items-center gap-2">
-              <SlidersHorizontal size={17} /> Дополнительные параметры
-              <ChevronDown size={17} className="ml-auto group-open:rotate-180 transition-transform" />
-            </summary>
-            <div className="pt-4 space-y-5">
               {/* Renovation & Building Type */}
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -478,7 +713,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
                   <textarea
                     id="calc-description"
                     rows={2}
-                    placeholder="Например: Панорамный вид на набережную, мастер-спальня с гардеробной, клубный дом..."
+                    placeholder="Например: окна во двор, ремонт в 2024 году."
                     value={formData.description || ''}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-500"
@@ -487,15 +722,33 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
               </div>
             </div>
           </details>
-          {error && <p role="alert" className="text-rose-700 dark:text-rose-300 text-sm">{error}</p>}
+          {error && <p id="calc-error" role="alert" className="text-rose-700 dark:text-rose-300 text-sm">{error}</p>}
           <button type="submit" className="estimate-button" disabled={loading} aria-busy={loading}>
-            {loading ? 'Считаем стоимость…' : <>Оценить квартиру <ArrowRight size={19} /></>}
+            {loading ? 'Считаем стоимость…' : <>{radarEstimate ? 'Пересчитать оценку' : 'Оценить квартиру'} <ArrowRight size={19} /></>}
           </button>
         </form>
         <section ref={results} tabIndex={-1} aria-label="Результат оценки" aria-live="polite" aria-busy={loading} className="calc-results">
-          <ValuationResult city={selectedCity} result={result} loading={loading} price={listingPrice} error={!!error} />
+          {onReturnToOffer && <div className="calc-offer-trail">
+            <button type="button" className="link-action" onClick={onReturnToOffer}><ArrowLeft size={16} aria-hidden="true" /> Назад к объявлению</button>
+            {offerRestoreStatus && <p role="status" className="valuation-help">{offerRestoreStatus === 'loading'
+              ? 'Восстанавливаем параметры объявления…' : 'Не удалось восстановить параметры этого объявления.'}</p>}
+          </div>}
+          <ValuationResult city={selectedCity} label={locationDraft ? '' : locationLabel} result={locationDraft ? null : result} radarEstimate={locationDraft ? undefined : radarEstimate}
+            area={formData.area_total} loading={loading} waitingForFactors={waitingForFactors} price={comparisonPrice}
+            input={!locationDraft && hasConfirmedPoint ? formData : undefined} listingReference={listingReference} error={error===CALCULATION_ERROR}
+            favoriteAction={favoriteEstimate && !loading && <div className="calc-favorite-action">
+              <button type="button" className="control-button" aria-pressed={updateFavorite ? undefined : !!favorite}
+                onClick={() => setEstimateFavorite(favoriteEstimate, !favorite || updateFavorite)}>
+                <Heart size={16} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
+                {updateFavorite ? 'Обновить цену в избранном' : favorite ? 'Убрать сохранённую оценку' : 'Сохранить оценку'}
+              </button>
+            </div>} />
         </section>
       </div>
+      {pointPicker && <Suspense fallback={<p role="status" className="valuation-help">Открываем карту…</p>}>
+        <PointPicker city={selectedCity} initialPoint={pointPicker.initialPoint} onClose={() => setPointPicker(undefined)} onApply={applyPoint}
+          onBrowseMarket={() => { setPointPicker(undefined); onOpenMap(pointPicker.initialPoint); }} />
+      </Suspense>}
     </div>
   );
 };

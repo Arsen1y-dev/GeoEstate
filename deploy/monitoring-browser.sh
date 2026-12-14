@@ -7,6 +7,8 @@ exec 9>"$GEOESTATE_BROWSER_PROFILE/.geoestate.lock"
 flock -n 9
 # Chromium can leave these symlinks behind if the VPS shuts down during a run.
 rm -f -- "$GEOESTATE_BROWSER_PROFILE"/Singleton{Cookie,Lock,Socket}
+# The container has a private /tmp, so files from an earlier container start are stale.
+rm -f -- /tmp/.X99-lock /tmp/.X11-unix/X99
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
 for attempt in $(seq 1 50); do
     test -S /tmp/.X11-unix/X99 && break

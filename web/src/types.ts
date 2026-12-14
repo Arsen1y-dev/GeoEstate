@@ -27,7 +27,64 @@ export interface ApartmentInput {
   nlp_tags?: string[];
 }
 
-export type ValuationPrefill = Partial<ApartmentInput> & { locationLabel?: string; listingPrice?: number };
+export interface HouseFields {
+  building_year?: number | null;
+  floors_total?: number | null;
+  building_type?: string | null;
+}
+
+export interface ListingReference {
+  offerId: string;
+  source?: string;
+  observedAt?: string | null;
+  status?: 'observed' | 'withdrawn' | 'unknown';
+}
+
+export interface ListingSnapshot {
+  offer_id: string;
+  source: string;
+  city: string;
+  address: string;
+  url: string;
+  status: 'observed' | 'withdrawn' | 'unknown';
+  observed_at?: string | null;
+  price?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  rooms?: number | null;
+  area_total?: number | null;
+  floor?: number | null;
+  house?: HouseFields;
+  distance_km?: number | null;
+}
+
+export interface RadarEstimate {
+  city: string;
+  source?: string;
+  offerId: string;
+  predictedPrice: number;
+  askingPrice: number;
+}
+
+export interface Estimate {
+  input: ApartmentInput;
+  label: string;
+  price?: number;
+  prediction: PredictionResult;
+  explanation: ExplanationResult | null;
+  savedAt: number;
+  listingReference?: ListingReference;
+  radarEstimate?: RadarEstimate;
+}
+
+export type ValuationPrefill = Partial<ApartmentInput> & {
+  restoredEstimate?: Estimate;
+  listingImport?: boolean;
+  locationLabel?: string;
+  listingPrice?: number;
+  radarEstimate?: RadarEstimate;
+  listingReference?: ListingReference;
+};
 
 export interface SpatialMetrics {
   dist_center_km: number;
@@ -253,4 +310,123 @@ export interface ModelInfo {
   };
   top_features?: TopFeatureEntry[];
   cities?: Record<string, CityModelSummary>;
+}
+
+export interface MarketMapQuery {
+  city: string;
+  resolution: number;
+  slice: H3SliceType;
+  min_price?: number;
+  max_price?: number;
+  min_area?: number;
+  max_area?: number;
+  rooms?: number;
+}
+
+export interface MarketProperties extends H3FeatureProperties {
+  observed_at?: string | null;
+  paired_count: number;
+  change_pct: number | null;
+  infrastructure_available: boolean;
+  unknown_count: number;
+}
+
+export interface MarketFeature extends H3Feature { properties: MarketProperties }
+
+export interface MarketMapResult extends H3LayerResult {
+  features: MarketFeature[];
+  listings_count: number;
+  observed_at?: string | null;
+  catalog_observed_at?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  min_pairs: number;
+}
+
+export interface MarketAreaResult {
+  items: ListingSnapshot[];
+  total: number;
+  observed_at?: string | null;
+}
+
+export interface RadarOffer extends AnomalyItem {
+  published_on?: string | null;
+  publication_precision?: 'reported' | 'reconstructed' | null;
+  publication_label?: string | null;
+  snapshot_at?: string | null;
+  snapshot_status?: 'observed' | 'withdrawn' | 'unknown';
+  last_recheck_at?: string | null;
+  price_observed_at?: string | null;
+  price_drop_pct?: number | null;
+}
+
+export interface OfferRadarResult {
+  items: RadarOffer[];
+  total_found: number;
+  active_count: number;
+  closed_count: number;
+  unknown_count?: number;
+  invalid_count?: number;
+  observed_at?: string | null;
+}
+
+export interface RadarObservation extends PriceHistoryPoint { day?: string }
+
+export type MarketListingTarget = Pick<RadarOffer, 'offer_id' | 'source' | 'city' | 'address' | 'actual_price' | 'is_closed' | 'last_recheck_at' | 'latitude' | 'longitude' | 'url'>;
+
+export interface MarketAnalyticsDay {
+  day: string;
+  covered?: boolean;
+  count: number;
+  median_ppm2: number | null;
+  appeared: number | null;
+  withdrawn: number | null;
+}
+export interface MarketAnalyticsCity {
+  city: string;
+  available: boolean;
+  first_day: string | null;
+  last_day: string | null;
+  unique_offers: number;
+  observed_days?: number;
+  price_observations: number;
+  median_ppm2: number | null;
+  latest_offer_count?: number;
+  appeared: number | null;
+  withdrawn: number | null;
+  paired_count: number;
+  decreased_count: number;
+  decrease_pct: number | null;
+  median_decrease_pct: number | null;
+  series: MarketAnalyticsDay[];
+}
+export interface MarketAnalyticsResult {
+  start: string | null;
+  end: string | null;
+  period: number;
+  cities: MarketAnalyticsCity[];
+  selected: {
+    city: string;
+    distribution_count: number;
+    distribution: { from: number; to: number | null; count: number }[];
+    zones: { h3_index: string; latitude: number; longitude: number; count: number; median_ppm2: number | null; last_day: string }[];
+  } | null;
+}
+export interface ResearchCityEvidence {
+  city: string;
+  available: boolean;
+  n_samples: number | null;
+  validation: string | null;
+  target: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  methods: { key: string; mae: number | null; rmse: number | null; mape: number | null; r2: number | null }[];
+}
+export interface SavedOfferObservation {
+  source: string;
+  offer_id: string;
+  latest_price: number | null;
+  price_observed_at: string | null;
+  last_recheck_at: string | null;
+  status: 'observed' | 'withdrawn' | 'unknown';
 }

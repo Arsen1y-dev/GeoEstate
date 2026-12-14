@@ -1,0 +1,241 @@
+"""Local descriptive market series, computed from observed asking-price records only."""
+
+from __future__ import annotations
+
+import csv
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date, timedelta, timezone
+from pathlib import Path
+from statistics import median
+from threading import Lock
+
+import h3
+from fastapi import APIRouter, HTTPException, Query
+
+from .market_map import BBOX, _signature
+from .radar_readonly import _events, _identity, _market_day, _rows
+from .valuation_catalog import City, _number, _parse_observed_at, _status
+
+ROOT = Path(__file__).resolve().parents[2] / 'data'
+router = APIRouter(prefix='/api/v1/market-analytics', tags=['Market analytics'])
+_cache = {}
+_locks = {city: Lock() for city in BBOX}
+BUCKETS = (0, 3e6, 6e6, 10e6, 20e6, 40e6, math.inf)
+FIELDS = {'source','offer_id','area_total','is_share','latitude','longitude','first_seen_at','parsed_at',
+          'last_checked_at','closed_at','is_closed','price'}
+
+
+def _canonical(value):
+    # Parse once, preserving the existing timezone-aware canonical key.
+    stamp = _parse_observed_at(value)
+    return stamp.astimezone(timezone.utc).isoformat() if stamp else None
+
+
+@dataclass(slots=True)
+class Offer:
+    area: float
+    cell: str | None
+    captured: str | None
+    first: str | None = None
+    events: dict[str, tuple[float | None, str]] = field(default_factory=dict)
+    conflicts: set[str] = field(default_factory=set)
+
+    def observe(self, stamp, price, state):
+        if stamp is None or state == 'unknown' or stamp in self.conflicts:
+            return
+        if self.first is None or stamp < self.first:
+            self.first = stamp
+        old = self.events.get(stamp)
+        if old is not None:
+            if old[1] != state or (old[0] is not None and price is not None and old[0] != price):
+                self.conflicts.add(stamp)
+                self.events.pop(stamp, None)
+                return
+            if price is None:
+                return
+        self.events[stamp] = price, state
+
+
+class MarketAnalytics:
+    def __init__(self, city: City, collection: Path, logs: tuple[Path, ...]):
+        self.city, self.offers = city, {}
+        ymin, ymax, xmin, xmax = BBOX[city]
+        for row in _rows(collection, FIELDS):
+            key = _identity(row)
+            area = _number(row.get('area_total'), 10, 500)
+            if not key or area is None or str(row.get('is_share') or '').strip().lower() in {'true','yes','1','1.0','да'}:
+                continue
+            y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
+            if y is not None and x is not None and not (ymin <= y <= ymax and xmin <= x <= xmax):
+                continue
+            cell = h3.latlng_to_cell(y, x, 8) if y is not None and x is not None else None
+            capture, first, last = [_canonical(row.get(field)) for field in ('parsed_at','first_seen_at','last_checked_at')]
+            current = self.offers.get(key)
+            if current is None:
+                current = self.offers[key] = Offer(area, cell, capture)
+            elif capture and (current.captured is None or capture >= current.captured):
+                current.area, current.cell, current.captured = area, cell, capture
+            starts = [d for d in (current.first, first, capture) if d]
+            current.first = min(starts) if starts else None
+            state = _status(row.get('is_closed'))
+            observed = max((d for d in (capture, last) if d), default=None)
+            if state == 'withdrawn':
+                # A publication or capture date is not a recorded withdrawal date.
+                closed_at = _canonical(row.get('closed_at')) or last
+                if closed_at:
+                    current.observe(closed_at, None, state)
+            elif observed:
+                current.observe(observed, _number(row.get('price'), 1, 1e11), state)
+        for path in logs:
+            for row in _events(path):
+                key = _identity(row)
+                if key not in self.offers or (row.get('city') and row['city'] != city):
+                    continue
+                stamp = _canonical(row.get('last_checked_at') or row.get('checked_at'))
+                state = _status(row.get('is_closed'))
+                if state == 'withdrawn':
+                    stamp = stamp or _canonical(row.get('closed_at'))
+                price = _number(row.get('price'), 1, 1e11) if state == 'observed' else None
+                self.offers[key].observe(stamp, price, state)
+        self.first_day, self.last_day = None, None
+        self.cached = {}
+        for row in self.offers.values():
+            # observe() already keeps the earliest validated instant in first;
+            # avoid allocating a new tuple of every event twice per offer.
+            first = row.first
+            last = max(row.events, default=first)
+            if first and (last is None or first > last):
+                last = first
+            if first and last:
+                first, last = _market_day(first, city), _market_day(last, city)
+                if self.first_day is None or first < self.first_day:
+                    self.first_day = first
+                if self.last_day is None or last > self.last_day:
+                    self.last_day = last
+
+    def aggregate(self, start: date, end: date):
+        key = start, end
+        if key in self.cached:
+            return self.cached[key]
+        samples = defaultdict(list)
+        seen_days = set()
+        appeared_on, withdrawn_on = defaultdict(int), defaultdict(int)
+        distribution = [0] * (len(BUCKETS) - 1)
+        zones = defaultdict(list)
+        seen_offer_count = valid_price_count = paired = 0
+        drops = []
+        latest_offers = []
+        for row in self.offers.values():
+            state = 'unknown'
+            first = _market_day(row.first, self.city) if row.first else None
+            appeared = first is not None and start <= first <= end
+            if appeared:
+                appeared_on[first] += 1
+                seen_days.add(first)
+            prices = {}
+            in_window = appeared
+            for stamp, (value, new_state) in sorted(row.events.items()):
+                day = _market_day(stamp, self.city)
+                if day > end:
+                    break
+                state, previous_state = new_state, state
+                if day < start:
+                    continue
+                if state == 'withdrawn' and previous_state != 'withdrawn':
+                    withdrawn_on[day] += 1
+                in_window = True
+                seen_days.add(day)
+                if value is not None and state == 'observed':
+                    prices[day] = value
+            if in_window:
+                seen_offer_count += 1
+            if not prices:
+                continue
+            valid_price_count += len(prices)
+            for day, value in prices.items():
+                samples[day].append(value / row.area)
+            if len(prices) >= 2:
+                initial, latest = prices[min(prices)], prices[max(prices)]
+                paired += 1
+                if latest < initial:
+                    drops.append(100 * (initial - latest) / initial)
+            if state == 'observed':
+                last_day = max(prices)
+                last = prices[last_day]
+                latest_offers.append(last / row.area)
+                for i, threshold in enumerate(BUCKETS[1:]):
+                    if last < threshold:
+                        distribution[i] += 1
+                        break
+                if row.cell:
+                    zones[row.cell].append((last / row.area, last_day))
+        daily = []
+        for i in range((end - start).days + 1):
+            day = start + timedelta(days=i)
+            values = samples.get(day, ())
+            covered = day in seen_days
+            daily.append({'day': day, 'covered': covered, 'count': len(values), 'median_ppm2': median(values) if len(values) >= 3 else None,
+                          'appeared': appeared_on.get(day, 0) if covered else None, 'withdrawn': withdrawn_on.get(day, 0) if covered else None})
+        stats = {'city': self.city, 'available': True, 'first_day': self.first_day, 'last_day': self.last_day,
+                 'observed_days': len(seen_days), 'unique_offers': seen_offer_count, 'price_observations': valid_price_count,
+                 'median_ppm2': median(latest_offers) if len(latest_offers) >= 3 else None, 'latest_offer_count': len(latest_offers),
+                 'appeared': sum(appeared_on.values()) if seen_days else None, 'withdrawn': sum(withdrawn_on.values()) if seen_days else None,
+                 'paired_count': paired, 'decreased_count': len(drops),
+                 'decrease_pct': 100 * len(drops) / paired if paired else None,
+                 'median_decrease_pct': median(drops) if drops else None, 'series': daily}
+        regions = []
+        for cell, values in sorted(zones.items(), key=lambda entry: (-len(entry[1]), entry[0]))[:12]:
+            latitude, longitude = h3.cell_to_latlng(cell)
+            regions.append({'h3_index': cell, 'latitude': latitude, 'longitude': longitude, 'count': len(values),
+                            'median_ppm2': median(r for r, _ in values) if len(values) >= 3 else None,
+                            'last_day': max(day for _, day in values)})
+        details = {'city': self.city, 'distribution_count': len(latest_offers),
+                   'distribution': [{'from': lower, 'to': upper if math.isfinite(upper) else None, 'count': count}
+                                    for lower, upper, count in zip(BUCKETS, BUCKETS[1:], distribution)], 'zones': regions}
+        if len(self.cached) >= 8:
+            self.cached.clear()
+        self.cached[key] = stats, details
+        return stats, details
+
+
+def _load(city):
+    collection = ROOT / 'processed' / city / 'enriched_listings.csv'
+    logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
+                 for filename in ('price_history.jsonl','actuality_state.jsonl'))
+    try:
+        signature = tuple(_signature(path) for path in (collection, *logs))
+        if signature[0] is None:
+            return None
+        with _locks[city]:
+            previous = _cache.get(city)
+            if previous and previous[0] == signature:
+                return previous[1]
+            value = MarketAnalytics(city, collection, logs)
+            _cache[city] = (signature, value)
+            return value
+    except (OSError, UnicodeError, csv.Error):
+        return None
+
+
+@router.get('')
+def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
+    indexes = {key: _load(key) for key in BBOX}
+    if not any(indexes.values()):
+        raise HTTPException(503, 'Локальные выгрузки недоступны.')
+    end = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
+    start = end - timedelta(days=period-1) if end else None
+    cities, details = [], None
+    for key, index in indexes.items():
+        if index and start and end:
+            stats, section = index.aggregate(start, end)
+            cities.append(stats)
+            if key == city:
+                details = section
+        else:
+            cities.append({'city': key, 'available': index is not None, 'first_day': None, 'last_day': None,
+                           'observed_days': 0, 'unique_offers': 0, 'price_observations': 0, 'median_ppm2': None,
+                           'latest_offer_count': 0, 'appeared': None, 'withdrawn': None, 'paired_count': 0,
+                           'decreased_count': 0, 'decrease_pct': None, 'median_decrease_pct': None, 'series': []})
+    return {'start': start, 'end': end, 'period': period, 'cities': cities, 'selected': details}

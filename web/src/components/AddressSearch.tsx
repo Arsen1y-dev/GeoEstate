@@ -1,14 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, Map } from 'lucide-react';
 
-export type PlaceKind = 'address' | 'area' | 'metro';
-export type Place = [label: string, latitude: number, longitude: number, kind: PlaceKind];
+import { findPlaces, indexPlaces, type Place, type PlaceKind } from '../utils/addressSearch';
+export type { Place } from '../utils/addressSearch';
 
 interface Props {
   city: string;
   selectedLabel: string;
   suggestions: Place[];
-  onOpenMap: () => void;
+  onOpenMap?: () => void;
+  inputId?: string;
+  label?: string;
+  invalid?: boolean;
+  errorId?: string;
+  initialQuery?: string;
+  onQueryChange?: (text: string) => void;
+  submitOnUnmatchedEnter?: boolean;
   onSelect: (place: Place) => void;
   onDraftChange: (draft: boolean) => void;
 }
@@ -19,12 +26,8 @@ const kinds: Record<PlaceKind, string> = {
   metro: 'Станция метро',
 };
 
-function normalize(text: string) {
-  return text.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
-}
-
-export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange }: Props) {
-  const [query, setQuery] = useState(selectedLabel);
+export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, initialQuery, onQueryChange }: Props) {
+  const [query, setQuery] = useState(initialQuery ?? selectedLabel);
   const [places, setPlaces] = useState<Place[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -51,41 +54,38 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
     return () => controller.abort();
   }, [city]);
 
+  const accepted = useRef({ city, selectedLabel });
   useEffect(() => {
-    setQuery(selectedLabel);
-    setOpen(false);
-    setActive(-1);
+    if (accepted.current.city !== city || accepted.current.selectedLabel !== selectedLabel) {
+      accepted.current = { city, selectedLabel };
+      setQuery(selectedLabel);
+      setOpen(false);
+      setActive(-1);
+    }
   }, [city, selectedLabel]);
 
-  const indexed = useMemo(() => [...suggestions, ...places].map((place) => ({
-    place,
-    name: normalize(place[0]),
-    search: normalize(`${place[0]} ${place[3] === 'metro' ? 'метро' : place[3] === 'area' ? 'район' : ''}`),
-  })), [places, suggestions]);
-
-  const options = useMemo(() => {
-    const term = query === selectedLabel ? '' : normalize(query);
-    if (term.length < 2) return suggestions.slice(0, 6);
-    const words = term.split(' ');
-    return indexed
-      .filter(({ search }) => words.every((word) =>
-        /^\d+$/.test(word) ? search.split(' ').includes(word) : search.includes(word),
-      ))
-      .sort((a, b) => Number(b.name === term) - Number(a.name === term) ||
-        Number(b.name.startsWith(term)) - Number(a.name.startsWith(term)) ||
-        Number(a.place[3] === 'address') - Number(b.place[3] === 'address'))
-      .slice(0, 8)
-      .map(({ place }) => place);
+  const indexed = useMemo(() => indexPlaces([...suggestions, ...places]), [places, suggestions]);
+  const { options, missingExact } = useMemo(() => {
+    const term = query === selectedLabel ? '' : query.trim();
+    if (term.length < 2) return { options: suggestions.slice(0, 6), missingExact: false };
+    return findPlaces(indexed, term);
   }, [indexed, query, selectedLabel, suggestions]);
+  const hasDraft = query !== selectedLabel;
+  // The text stays in place on blur; only the absolutely positioned suggestions
+  // close. A submit button must not move between pointerdown and pointerup.
+  const showExactNotice = hasDraft && state === 'ready' && missingExact;
+  const showEmptyNotice = hasDraft && query.trim().length >= 2 && !options.length;
+  const descriptionIds = [`${inputId}-help`, invalid && errorId].filter(Boolean).join(' ');
 
   useEffect(() => {
     if (open && active >= 0) {
-      document.getElementById(`calc-location-option-${active}`)?.scrollIntoView({ block: 'nearest' });
+      document.getElementById(`${inputId}-option-${active}`)?.scrollIntoView({ block: 'nearest' });
     }
-  }, [open, active]);
+  }, [open, active, inputId]);
 
   const select = (place: Place) => {
     setQuery(place[0]);
+    onQueryChange?.(place[0]);
     setOpen(false);
     setActive(-1);
     onDraftChange(false);
@@ -95,23 +95,24 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
   return (
     <div className="relative min-w-0">
       <div className="flex items-center justify-between mb-2">
-        <label htmlFor="calc-location">Местоположение</label>
-        <button type="button" className="link-action" onClick={onOpenMap}>
+        <label htmlFor={inputId}>{label}</label>
+        {onOpenMap && <button type="button" className="link-action" onClick={onOpenMap}>
           <Map size={16} aria-hidden="true" /> На карте
-        </button>
+        </button>}
       </div>
       <div className="relative">
         <MapPin aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 h-[18px] w-[18px] text-slate-500 dark:text-slate-400 pointer-events-none" />
         <input
-          id="calc-location"
+          id={inputId}
           name="location"
           type="text"
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open && options.length > 0}
-          aria-controls={open && options.length ? 'calc-location-options' : undefined}
-          aria-activedescendant={open && active >= 0 ? `calc-location-option-${active}` : undefined}
-          aria-describedby="calc-location-help"
+          aria-controls={open && options.length ? `${inputId}-options` : undefined}
+          aria-activedescendant={open && active >= 0 ? `${inputId}-option-${active}` : undefined}
+          aria-describedby={descriptionIds}
+          aria-invalid={invalid || undefined}
           autoComplete="off"
           value={query}
           placeholder={city === 'saratov' ? 'Улица, дом или район…' : 'Улица, дом или метро…'}
@@ -122,16 +123,24 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
           onBlur={() => { setOpen(false); setActive(-1); }}
           onChange={(event) => {
             setQuery(event.target.value);
+            onQueryChange?.(event.target.value);
             onDraftChange(event.target.value !== selectedLabel);
             setOpen(true);
             setActive(-1);
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && (open || hasDraft)) {
+              event.preventDefault();
               setQuery(selectedLabel);
+              onQueryChange?.(selectedLabel);
               onDraftChange(false);
               setOpen(false);
               setActive(-1);
+              return;
+            }
+            if (event.key === 'Enter' && open && (!options.length || (active < 0 && (missingExact || (submitOnUnmatchedEnter && (!hasDraft || query.trim().length < 2)))))) {
+              event.preventDefault();
+              if (submitOnUnmatchedEnter) event.currentTarget.form?.requestSubmit();
               return;
             }
             if (!options.length) return;
@@ -151,11 +160,12 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
         />
       </div>
       {open && options.length > 0 && (
-        <ul id="calc-location-options" role="listbox" aria-label="Подходящие места" className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-lg">
+        <ul id={`${inputId}-options`} role="listbox" aria-label="Подходящие места" className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-lg">
+          {showExactNotice && <li aria-hidden="true" className="px-2.5 py-1.5 text-xs text-slate-500">Точного адреса нет в базе</li>}
           {options.map((place, index) => (
             <li
               key={`${place[3]}:${place[0]}`}
-              id={`calc-location-option-${index}`}
+              id={`${inputId}-option-${index}`}
               role="option"
               aria-selected={index === active}
               onMouseDown={(event) => event.preventDefault()}
@@ -171,10 +181,11 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
           ))}
         </ul>
       )}
-      <p id="calc-location-help" role="status" className={open && !options.length ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
-        {open && !options.length && state === 'loading' ? 'Загружаем подсказки…'
-          : open && !options.length && state === 'error' ? 'Адреса недоступны. Выберите район или точку на карте.'
-          : open && !options.length ? 'Совпадений нет. Попробуйте название улицы или района.'
+      <p id={`${inputId}-help`} role="status" className={showEmptyNotice || showExactNotice ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
+        {showEmptyNotice && state === 'loading' ? 'Загружаем подсказки…'
+          : showEmptyNotice && state === 'error' ? 'Адреса недоступны. Выберите район или точку на карте.'
+          : showExactNotice ? (options.length ? 'Точного адреса нет в базе. Можно выбрать похожий адрес или точку на карте.' : 'Точного адреса нет в базе. Попробуйте название улицы или выберите точку на карте.')
+          : showEmptyNotice ? 'Совпадений нет. Попробуйте название улицы или района.'
           : 'Выберите подсказку. Район или станция задают примерную точку.'}
       </p>
     </div>

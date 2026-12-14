@@ -1,16 +1,18 @@
 import type { H3FeatureProperties } from '../types';
 
+type MetricValues = Pick<H3FeatureProperties, 'listings_count'> & Partial<H3FeatureProperties>;
+
 export type MetricType = 'price' | 'urban_quality' | 'density' | 'liquidity';
 
-export function getMedianPrice(p: H3FeatureProperties) {
+export function getMedianPrice(p: MetricValues) {
   return p.median_price_per_m2 ?? p.price_per_m2_median ?? 0;
 }
 
-export function getUrbanQuality(p: H3FeatureProperties) {
+export function getUrbanQuality(p: MetricValues) {
   return p.urban_quality_index ?? p.urban_quality_index_mean ?? 0;
 }
 
-export function getLiquidityPct(p: H3FeatureProperties) {
+export function getLiquidityPct(p: MetricValues) {
   const closed = p.closed_count ?? 0;
   const total = (p.active_count ?? 0) + closed;
   return p.liquidity_pct ?? (total > 0 ? 100 * closed / total : 0);
@@ -24,12 +26,12 @@ export function median(values: number[]) {
 
 const metrics = {
   price: { title: 'Цена за м², ₽', read: getMedianPrice },
-  density: { title: 'Объявлений в ячейке', read: (p: H3FeatureProperties) => p.listings_count },
+  density: { title: 'Объявлений в ячейке', read: (p: MetricValues) => p.listings_count },
   urban_quality: { title: 'Индекс инфраструктуры', read: getUrbanQuality },
   liquidity: { title: 'Доля снятых, %', read: getLiquidityPct },
 };
 
-export function marketScale(metric: MetricType, rows: H3FeatureProperties[]) {
+export function marketScale(metric: MetricType, rows: MetricValues[]) {
   const { title, read } = metrics[metric];
   const colors = metric === 'liquidity' ? ['#35ad83', '#ecd05b', '#ef9142', '#ee5364']
     : metric === 'urban_quality' ? ['#c5ecdb', '#73ceae', '#38a788', '#157562']
@@ -42,7 +44,7 @@ export function marketScale(metric: MetricType, rows: H3FeatureProperties[]) {
   const bands = swatches.map((color, i) => ({ color, from: i ? thresholds[i - 1] : null, to: thresholds[i] }));
   return {
     title, bands,
-    colorOf(row: H3FeatureProperties) {
+    colorOf(row: MetricValues) {
       const value = read(row);
       return swatches[thresholds.filter(limit => value >= limit).length];
     },

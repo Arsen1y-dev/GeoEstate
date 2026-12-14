@@ -1,1066 +1,223 @@
-import React, { useEffect, useState, useMemo, useDeferredValue, useRef } from 'react';
-import {
-  Search,
-  RefreshCw,
-  ChevronsLeft,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsRight,
-  ExternalLink,
-  Calculator,
-  X,
-  MapPin,
-  Clock,
-  ShieldCheck,
-  AlertCircle,
-  History,
-} from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
-import { fetchAnomalies, checkListingActuality, fetchPriceHistory } from '../api';
-import { AnomaliesResult, AnomalyItem, PriceHistoryPoint } from '../types';
-import { formatNum } from '../utils/format';
-import { runWithViewTransition } from './ViewTransition';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Heart, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
+import { fetchOfferRadar } from '../api';
+import type { OfferRadarResult, RadarOffer } from '../types';
+import { formatDecimal, formatNum, formatRub } from '../utils/format';
+import { isRadarOffer, offerKey, matchesRadarFilters, filtersError, radarFiltersDefault, radarTimestampLabel, SOURCE_NAMES, type RadarFilters } from '../utils/radar';
+import { requiresListingReview } from '../utils/listingReview';
+import { setOfferFavorite, useFavoriteOffers } from '../utils/favoriteOffers';
+import { useGeoEstate, useSectionFilters } from '../context/GeoEstateContext';
+import { isSameOffer, offerIdentity, type OfferTrail } from '../utils/dashboardRoute';
+import { useSessionCityValue } from '../utils/useSessionCityValue';
+import { RadarOfferDetail } from './RadarOfferDetail';
+import { RadarDateAndBounds, RadarFilterSheet, RadarQuickFields } from './RadarFilterSheet';
+import { radarFilterCount, type RadarControls } from '../utils/radarControls';
+import './offer-radar.css';
 
 interface AnomaliesRadarProps {
   selectedCity: string;
-  onEvaluateAnomaly?: (item: AnomalyItem) => void;
+  visible: boolean;
+  onEvaluateAnomaly?: (item: RadarOffer, trail?: OfferTrail) => void;
+  onShowMap?: (item: RadarOffer, trail: OfferTrail) => void;
 }
-
 const PAGE_SIZE = 20;
+const newFilters = { ...radarFiltersDefault } as RadarFilters;
+const narrowRadar = '(max-width: 767px)';
+type Sort = 'discount' | 'profit' | 'price' | 'drop';
 
-const dateTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-const shortDateFormatter = new Intl.DateTimeFormat('ru-RU', {
-  day: '2-digit',
-  month: '2-digit',
-});
-
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return 'Не проверялось';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return dateTimeFormatter.format(d);
-}
-
-function formatShortDate(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return shortDateFormatter.format(d);
-}
-
-export const AnomaliesRadar: React.FC<AnomaliesRadarProps> = ({
-  selectedCity,
-  onEvaluateAnomaly,
-}) => {
-  const [data, setData] = useState<AnomaliesResult | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const loadId = useRef(0);
-
-  // Filters & Pagination state
-  const [minDiscount, setMinDiscount] = useState<number>(15.0);
-  const [roomFilter, setRoomFilter] = useState<string>('all');
-  const [hideSold, setHideSold] = useState<boolean>(true);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [sortBy, setSortBy] = useState<'discount' | 'profit' | 'price'>('discount');
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [selectedItem, setSelectedItem] = useState<AnomalyItem | null>(null);
-
-  // Live Actuality Check & History state
-  const [checkingActuality, setCheckingActuality] = useState<boolean>(false);
-  const [actualityFeedback, setActualityFeedback] = useState<{
-    type: 'active' | 'closed' | 'error';
-    message: string;
-  } | null>(null);
-  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
-
-  const inspector = useRef<HTMLDialogElement>(null);
+export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onShowMap }: AnomaliesRadarProps) {
+  const [data, setData] = useState<OfferRadarResult>();
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [reload, setReload] = useState(0);
+  const { state: { route }, actions: { setRadarTrail } } = useGeoEstate();
+  const [publicFilters, setPublicFilters] = useSectionFilters('anomalies');
+  const discount = Number(publicFilters.discount ?? 15);
+  const rooms = publicFilters.rooms ?? 'all';
+  const includeArchive = publicFilters.archive === '1';
+  const [rawSearch, setSearch] = useSessionCityValue('geoestate-radar-search-v1', selectedCity, '');
+  const search = typeof rawSearch === 'string' ? rawSearch : '';
+  const sort = (publicFilters.sort ?? 'discount') as Sort;
+  const [page, setPage] = useState(1);
+  const [privateFilters, setFilters] = useSessionCityValue('geoestate-radar-local-filters-v1', selectedCity, newFilters);
+  const filters = useMemo(() => ({ ...newFilters, ...privateFilters, drop: publicFilters.drop === '1' }), [privateFilters, publicFilters.drop]);
+  const trail = visible ? route.details.radar : undefined;
+  const rememberedOffers = useRef(new Map<string, RadarOffer>());
+  const [advanced, setAdvanced] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia(narrowRadar).matches);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (selectedItem && !inspector.current?.open) inspector.current?.showModal();
-    if (!selectedItem) inspector.current?.close();
-  }, [selectedItem]);
+    const media = window.matchMedia(narrowRadar);
+    const change = () => { setCompact(media.matches); if (!media.matches) setSheetOpen(false); };
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  useEffect(() => { if (!visible) setSheetOpen(false); }, [visible]);
+  const [draft, setDraft] = useState<RadarFilters>(newFilters);
+  const [validation, setValidation] = useState('');
+  const lastReady = useRef<string>(null);
+  const originalFocus = useRef<HTMLElement | null>(null);
+  const advancedTrigger = useRef<HTMLButtonElement>(null);
+  const favorites = useFavoriteOffers();
+  const saved = useMemo(() => new Set(favorites.map(entry => entry.key)), [favorites]);
+  const selection = trail && data?.items.find(row => isSameOffer(row, trail.offer, selectedCity))
+    || (trail?.offer.city === selectedCity ? rememberedOffers.current.get(`${selectedCity}:${trail.offer.source}:${trail.offer.offerId}`) : undefined);
 
-  const loadData = async (minPct: number, city: string) => {
-    const request = ++loadId.current;
-    setLoading(true);
-    setData(null);
-    setError(null);
-    setSelectedItem(null);
-    setActualityFeedback(null);
-    try {
-      const [activeRes, closedRes] = await Promise.all([
-        fetchAnomalies(200, minPct, city, false),
-        fetchAnomalies(500, minPct, city, true, true).catch(() => null),
-      ]);
-      if (request !== loadId.current) return;
-
-      const byOfferId = new Map<string, AnomalyItem>();
-      for (const item of activeRes.items) {
-        byOfferId.set(item.offer_id, item);
-      }
-      if (closedRes?.items) {
-        for (const item of closedRes.items) {
-          if (!byOfferId.has(item.offer_id)) {
-            byOfferId.set(item.offer_id, item);
-          }
-        }
-      }
-
-      setData({
-        ...activeRes,
-        active_count: activeRes.active_count ?? closedRes?.active_count,
-        closed_count: activeRes.closed_count ?? closedRes?.closed_count,
-        items: Array.from(byOfferId.values()),
-      });
-      setCurrentPage(1);
-    } catch {
-      if (request !== loadId.current) return;
-      setData(null);
-      setError('Проверьте соединение и нажмите «Обновить список».');
-    } finally {
-      if (request === loadId.current) setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData(minDiscount, selectedCity);
-  }, [minDiscount, selectedCity]);
-
-  // Fetch price history on demand if selected item lacks embedded history
-  useEffect(() => {
-    setLoadingHistory(false);
-    if (!selectedItem) return;
-    setActualityFeedback(null);
-
-    if (selectedItem.price_history && selectedItem.price_history.length > 0) {
-      return;
-    }
-
-    let cancelled = false;
-    const offerId = selectedItem.offer_id;
-    const itemCity = selectedItem.city || selectedCity;
-
-    setLoadingHistory(true);
-    fetchPriceHistory(offerId, itemCity)
-      .then((res) => {
-        if (cancelled || !res.history) return;
-        setSelectedItem((prev) =>
-          prev && prev.offer_id === offerId ? { ...prev, price_history: res.history } : prev
-        );
-        setData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            items: prev.items.map((it) =>
-              it.offer_id === offerId ? { ...it, price_history: res.history } : it
-            ),
-          };
-        });
-      })
-      .catch(() => {
-        // Price history endpoint may not have entries yet; graceful fallback handled in chart
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingHistory(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedItem?.offer_id, selectedCity]);
-
-  const { closedCount, activeCount, loadedClosedCount, loadedActiveCount } = useMemo(() => {
-    if (!data) {
-      return { closedCount: 0, activeCount: 0, loadedClosedCount: 0, loadedActiveCount: 0 };
-    }
-    const closedInItems = data.items.filter((i) => Boolean(i.is_closed)).length;
-    const activeInItems = data.items.length - closedInItems;
-    return {
-      closedCount: data.closed_count ?? closedInItems,
-      activeCount: data.active_count ?? activeInItems,
-      loadedClosedCount: closedInItems,
-      loadedActiveCount: activeInItems,
-    };
-  }, [data]);
-
-  const filteredItems = useMemo(() => {
-    if (!data) return [];
-    let items = [...data.items];
-
-    if (hideSold) {
-      items = items.filter((item) => !item.is_closed);
-    }
-
-    if (roomFilter !== 'all') {
-      const roomsNum = Number(roomFilter);
-      items = items.filter((item) => (roomsNum === 4 ? item.rooms >= 4 : item.rooms === roomsNum));
-    }
-
-    if (deferredSearchQuery.trim()) {
-      const q = deferredSearchQuery.trim().toLowerCase();
-      items = items.filter(
-        (item) =>
-          item.address.toLowerCase().includes(q) ||
-          item.h3_res8.toLowerCase().includes(q) ||
-          item.offer_id.toLowerCase().includes(q)
-      );
-    }
-
-    items.sort((a, b) => {
-      const profitA = a.predicted_price - a.actual_price;
-      const profitB = b.predicted_price - b.actual_price;
-
-      if (sortBy === 'discount') return b.undervalued_pct - a.undervalued_pct;
-      if (sortBy === 'profit') return profitB - profitA;
-      return a.actual_price - b.actual_price;
+  const closeDetail = useCallback(() => {
+    setRadarTrail(undefined);
+    const id = selection ? `radar-${offerKey(selection, selectedCity)}` : '';
+    requestAnimationFrame(() => {
+      const row = id ? document.getElementById(id) : originalFocus.current;
+      if (row?.isConnected) row.focus({ preventScroll: true });
     });
+  }, [setRadarTrail, selection, selectedCity]);
 
-    return items;
-  }, [data, hideSold, roomFilter, deferredSearchQuery, sortBy]);
+  useEffect(() => { setPage(1); }, [selectedCity]);
+  useEffect(() => {
+    if (!visible) return;
+    const scope = `${selectedCity}:${discount}:${reload}`;
+    if (lastReady.current === scope) return;
+    lastReady.current = null;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => { controller.abort(); setStatus('error'); }, 28000);
+    setStatus('loading'); setData(undefined);
+    void fetchOfferRadar(selectedCity, discount, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      lastReady.current = scope;
+      const unique = new Map<string, RadarOffer>();
+      let invalid = Number.isFinite(result.invalid_count) ? result.invalid_count ?? 0 : 0;
+      for (const row of result.items) {
+        if (isRadarOffer(row, selectedCity)) unique.set(offerKey(row, selectedCity), row);
+        else invalid++;
+      }
+      setData({ ...result, items: [...unique.values()], invalid_count: invalid }); setStatus('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus('error');
+    }).finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [selectedCity, discount, reload, visible]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
-  const paginatedItems = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
-    return filteredItems.slice(start, start + PAGE_SIZE);
-  }, [filteredItems, currentPage]);
-
-  const summaryMetrics = useMemo(() => {
-    if (!filteredItems.length) return null;
-    const avgDiscount =
-      filteredItems.reduce((acc, curr) => acc + curr.undervalued_pct, 0) / filteredItems.length;
-
-    return {
-      count: filteredItems.length,
-      avgDiscount,
-    };
-  }, [filteredItems]);
-
-  const handleCheckActuality = async () => {
-    if (!selectedItem || checkingActuality) return;
-    setCheckingActuality(true);
-    setActualityFeedback(null);
-
-    const request = loadId.current;
-    const targetOfferId = selectedItem.offer_id;
-    const targetCity = selectedItem.city || selectedCity;
-
-    try {
-      const res = await checkListingActuality(
-        targetOfferId,
-        targetCity,
-        selectedItem.url,
-        selectedItem.source
-      );
-
-      if (request !== loadId.current) return;
-      const wasClosed = Boolean(selectedItem.is_closed);
-      const nowClosed = Boolean(res.is_closed);
-      const newActualPrice =
-        res.actual_price != null && res.actual_price > 0
-          ? res.actual_price
-          : selectedItem.actual_price;
-
-      const updatedFields: Partial<AnomalyItem> = {
-        actual_price: newActualPrice,
-        price_old: res.price_old ?? selectedItem.price_old,
-        price_change_pct: res.price_change_pct ?? selectedItem.price_change_pct,
-        is_closed: nowClosed,
-        first_seen_at: res.first_seen_at ?? selectedItem.first_seen_at,
-        last_checked_at: res.last_checked_at,
-        closed_at: res.closed_at ?? selectedItem.closed_at,
-        days_on_market: res.days_on_market ?? selectedItem.days_on_market,
-        price_history:
-          res.price_history && res.price_history.length > 0
-            ? res.price_history
-            : selectedItem.price_history,
-        undervalued_pct:
-          selectedItem.predicted_price > 0 && newActualPrice > 0
-            ? ((selectedItem.predicted_price - newActualPrice) / selectedItem.predicted_price) * 100
-            : selectedItem.undervalued_pct,
-        undervalued_rub: selectedItem.predicted_price - newActualPrice,
-      };
-
-      setSelectedItem((prev) =>
-        prev && prev.offer_id === targetOfferId ? { ...prev, ...updatedFields } : prev
-      );
-
-      setData((prev) => {
-        if (!prev) return prev;
-        const updatedItems = prev.items.map((it) =>
-          it.offer_id === targetOfferId ? { ...it, ...updatedFields } : it
-        );
-        const closedDelta = wasClosed === nowClosed ? 0 : nowClosed ? 1 : -1;
-        return {
-          ...prev,
-          active_count:
-            prev.active_count !== undefined
-              ? Math.max(0, prev.active_count - closedDelta)
-              : undefined,
-          closed_count:
-            prev.closed_count !== undefined
-              ? Math.max(0, prev.closed_count + closedDelta)
-              : undefined,
-          items: updatedItems,
-        };
-      });
-
-      setActualityFeedback({
-        type: nowClosed ? 'closed' : 'active',
-        message:
-          res.message ||
-          (nowClosed
-            ? 'Карточка снята с публикации и перенесена в архив.'
-            : res.price_changed
-            ? 'Объявление активно, зафиксировано изменение цены.'
-            : 'Объявление актуально и активно на площадке.'),
-      });
-    } catch (err: any) {
-      if (request !== loadId.current) return;
-      setActualityFeedback({
-        type: 'error',
-        message: err.message || 'Не удалось выполнить живую проверку актуальности.',
-      });
-    } finally {
-      setCheckingActuality(false);
-    }
+  const matching = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+    const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown')
+      && (rooms === 'all' || (rooms === '4' ? row.rooms >= 4 : row.rooms === Number(rooms)))
+      && (!term || `${row.address} ${row.offer_id} ${row.h3_res8 ?? ''}`.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').includes(term))
+      && matchesRadarFilters(row, filters, selectedCity, saved));
+    return items.sort((a, b) => sort === 'price' ? a.actual_price - b.actual_price
+      : sort === 'drop' ? (b.price_drop_pct ?? 0) - (a.price_drop_pct ?? 0) || b.undervalued_pct - a.undervalued_pct
+        : sort === 'profit' ? (b.predicted_price - b.actual_price) - (a.predicted_price - a.actual_price)
+          : b.undervalued_pct - a.undervalued_pct);
+  }, [data, includeArchive, rooms, search, filters, selectedCity, saved, sort]);
+  useEffect(() => { setPage(1); }, [search, rooms, includeArchive, discount, sort, filters]);
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
+  const pageNumber = Math.min(trail?.page ?? page, pages);
+  const current = matching.slice((pageNumber - 1) * PAGE_SIZE, pageNumber * PAGE_SIZE);
+  const reset = (keepSearch = false) => {
+    setFilters(newFilters); setDraft(newFilters); setValidation('');
+    if (!keepSearch) setSearch('');
+    setPublicFilters({ rooms: undefined, sort: undefined, discount: undefined, archive: undefined, drop: undefined });
+  };
+  const filterValues: RadarControls = { discount, rooms, sort, includeArchive, filters };
+  const activeFilters = radarFilterCount(filterValues);
+  const quickChange = (patch: Partial<RadarControls>) => {
+    const next = {} as Record<string, string | undefined>;
+    if (patch.discount != null) next.discount = patch.discount === 15 ? undefined : String(patch.discount);
+    if (patch.rooms != null) next.rooms = patch.rooms === 'all' ? undefined : patch.rooms;
+    if (patch.sort != null) next.sort = patch.sort === 'discount' ? undefined : patch.sort;
+    if (patch.includeArchive != null) next.archive = patch.includeArchive ? '1' : undefined;
+    if (patch.filters) { setFilters(patch.filters); setDraft(patch.filters); next.drop = patch.filters.drop ? '1' : undefined; }
+    setPublicFilters(next);
+  };
+  const closeSheet = () => {
+    setSheetOpen(false);
+    requestAnimationFrame(() => sheetTrigger.current?.focus({ preventScroll: true }));
   };
 
-  const priceHistoryChartData = useMemo(() => {
-    if (!selectedItem) return [];
-    const raw: PriceHistoryPoint[] =
-      selectedItem.price_history && selectedItem.price_history.length > 0
-        ? selectedItem.price_history
-        : [
-            {
-              price: selectedItem.actual_price,
-              checked_at:
-                selectedItem.last_checked_at ||
-                selectedItem.first_seen_at ||
-                new Date().toISOString(),
-              is_closed: Boolean(selectedItem.is_closed),
-            },
-          ];
+  useEffect(() => {
+    if (!trail || !visible) return;
+    if (trail.page) setPage(trail.page);
+    const frame = requestAnimationFrame(() => { if (trail.scroll != null) window.scrollTo(0, trail.scroll); });
+    return () => cancelAnimationFrame(frame);
+  }, [visible, trail, status]);
 
-    return [...raw]
-      .sort((a, b) => new Date(a.checked_at).getTime() - new Date(b.checked_at).getTime())
-      .map((pt) => ({
-        dateLabel: formatShortDate(pt.checked_at),
-        fullDate: formatDateTime(pt.checked_at),
-        price: pt.price,
-        priceMln: Number((pt.price / 1_000_000).toFixed(2)),
-        is_closed: pt.is_closed,
-      }));
-  }, [selectedItem]);
-
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Радар отклонений
-            </h1>
-          </div>
-          <p className="mt-2 text-slate-600 dark:text-slate-400 text-sm max-w-3xl">
-            Здесь собраны предложения дешевле оценки модели. Разница в цене не гарантирует прибыль.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => loadData(minDiscount, selectedCity)}
-          disabled={loading}
-          className="inline-flex items-center space-x-2 px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors font-medium text-sm self-start disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          <span>Обновить список</span>
-        </button>
+  return <section className="workspace-width screen screen-radar offer-radar" aria-labelledby="offer-radar-title">
+    <header className="screen-heading">
+      <div><h1 id="offer-radar-title">Радар предложений</h1><p>Объявления с ценой ниже оценки модели. Это сравнение цен, а не рекомендация к покупке.</p></div>
+      {!compact && <button type="button" className="control-button radar-reload" disabled={status === 'loading'} onClick={() => setReload(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /> Обновить список</button>}
+    </header>
+    <section className="offer-filter-pane" aria-label="Фильтры радара">
+      <div className={compact ? 'offer-compact-filters' : 'offer-fast-filters'}>
+        <div className="radar-search"><Search aria-hidden="true" /><label className="sr-only" htmlFor="anomaly-search">По адресу или номеру объявления</label>
+          <input id="anomaly-search" type="search" value={search} placeholder={compact ? "Адрес или №…" : "Адрес или № объявления…"} onChange={event => setSearch(event.target.value)} /></div>
+        {compact
+          ? <button ref={sheetTrigger} type="button" className="control-button radar-filter-trigger" aria-haspopup="dialog"
+            aria-expanded={sheetOpen} aria-controls={sheetOpen ? 'radar-filter-sheet' : undefined} onClick={() => setSheetOpen(true)}>
+              <SlidersHorizontal size={16} aria-hidden="true" /> Фильтры{activeFilters > 0 && ` (${activeFilters})`}
+            </button>
+          : <RadarQuickFields value={filterValues} onChange={quickChange} />}
       </div>
-
-      {/* Summary KPI Cards */}
-      {summaryMetrics && (
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
-                Подходят под фильтр
-              </span>
-            </div>
-            <p className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white mt-1 sm:mt-2 font-mono tabular-nums">
-              {summaryMetrics.count}
-            </p>
-            <p className="hidden sm:block text-xs text-slate-500 mt-1">
-              При разнице от {minDiscount}% (
-              {hideSold
-                ? loadedActiveCount < activeCount
-                  ? `загружено ${loadedActiveCount} из ${activeCount} активных`
-                  : 'только активные'
-                : `включая архив: показано ${loadedClosedCount} из ${closedCount}`}
-              )
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
-                Средняя разница
-              </span>
-            </div>
-            <p className="text-xl sm:text-2xl font-semibold text-emerald-700 dark:text-emerald-400 mt-1 sm:mt-2 font-mono tabular-nums">
-              {summaryMetrics.avgDiscount.toFixed(1)}%
-            </p>
-            <p className="hidden sm:block text-xs text-slate-600 dark:text-slate-400 mt-1">цена ниже оценки среди показанных объявлений</p>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 sm:p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
-                В архиве
-              </span>
-            </div>
-            <p className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white mt-1 sm:mt-2 font-mono tabular-nums">
-              {closedCount.toLocaleString('ru-RU')}
-            </p>
-            <p className="hidden sm:block text-xs text-slate-500 mt-1">карточек снято с публикации</p>
-          </div>
+      {!compact && <>
+        <div className="offer-filter-actions">
+          <button type="button" aria-controls="offer-filters" aria-expanded={advanced} className="control-button" ref={advancedTrigger} onClick={() => { if (!advanced) { setDraft(filters); setValidation(''); } setAdvanced(open => !open); }}><SlidersHorizontal size={16} aria-hidden="true" /> Бюджет, площадь и даты</button>
+          <button type="button" aria-pressed={filters.drop} className="control-button" onClick={() => setPublicFilters({ drop: filters.drop ? undefined : '1' })}>Цена снижалась</button>
+          <button type="button" aria-pressed={filters.favorites} className="control-button" onClick={() => setFilters(before => ({...before, favorites: !before.favorites}))}><Heart size={16} fill={filters.favorites ? 'currentColor' : 'none'} aria-hidden="true" /> Только избранные</button>
+          {(activeFilters > 0 || search) && <button type="button" className="link-action" onClick={() => reset()}>Сбросить фильтры</button>}
         </div>
-      )}
-
-      {/* Filter and Search Bar (relative z-30 per /building-data-apps checklist) */}
-      <div className="relative z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-end justify-between gap-3">
-        <div className="relative flex-1 min-w-[215px]">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <label htmlFor="anomaly-search" className="sr-only">
-            По адресу или номеру объявления
-          </label>
-          <input
-            id="anomaly-search"
-            type="text"
-            placeholder="Адрес или район…"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-9 pr-4 h-11 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-brand-500"
-          />
-        </div>
-
-        <div className="market-segments w-full sm:w-auto" role="group" aria-label="Статус объявлений">
-          <button type="button" aria-pressed={hideSold} onClick={() => { setHideSold(true); setCurrentPage(1); }}>
-            Активные
-          </button>
-          <button type="button" aria-pressed={!hideSold} onClick={() => { setHideSold(false); setCurrentPage(1); }}>
-            С архивом
-          </button>
-        </div>
-        <label className="filter-field">Ниже оценки
-          <select id="filter-discount" value={minDiscount} onChange={event => setMinDiscount(Number(event.target.value))}>
-            {[10, 15, 20, 25, 30].map(value => <option key={value} value={value}>От {value}%</option>)}
-          </select>
-        </label>
-        <label className="filter-field">Комнаты
-          <select id="filter-rooms" value={roomFilter} onChange={event => {
-            setRoomFilter(event.target.value);
-            setCurrentPage(1);
-          }}>
-            <option value="all">Любые</option>
-            <option value="0">Студия</option>
-            <option value="1">1</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4 и более</option>
-          </select>
-        </label>
-        <label className="filter-field">Сортировка
-          <select id="filter-sort" value={sortBy} onChange={event => {
-            setSortBy(event.target.value as typeof sortBy);
-            setCurrentPage(1);
-          }}>
-            <option value="discount">По разнице в %</option>
-            <option value="profit">По разнице в ₽</option>
-            <option value="price">Сначала дешевле</option>
-          </select>
-        </label>
-        {(minDiscount !== 15 || roomFilter !== 'all' || !hideSold || searchQuery || sortBy !== 'discount') && (
-          <button type="button" className="link-action p-2" onClick={() => {
-            setMinDiscount(15);
-            setRoomFilter('all');
-            setHideSold(true);
-            setSearchQuery('');
-            setSortBy('discount');
-            setCurrentPage(1);
-          }}>Сбросить фильтры</button>
-        )}
-      </div>
-
-      {error && (
-        <div role="alert" className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/80 rounded-xl text-sm text-rose-800 dark:text-rose-200">
-          Не удалось обновить список. {error}
-        </div>
-      )}
-
-      <div className="flex flex-col lg:flex-row gap-6 items-start">
-        <div className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-          <div className="hidden lg:block overflow-x-auto max-h-[640px]">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
-                <tr>
-                  <th className="py-3 px-4">Объект / Адрес</th>
-                  <th className="py-3 px-4">Комнат / Площадь</th>
-                  <th className="py-3 px-4 text-right">Цена в объявлении</th>
-                  <th className="py-3 px-4 text-right">Оценка модели</th>
-                  <th className="py-3 px-4 text-center">Цена ниже оценки</th>
-                  <th className="py-3 px-4 text-right">Оценка выше цены, ₽</th>
-                  <th className="py-3 px-4 text-center">Инфраструктура</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-medium">
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
-                      <div className="inline-block w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full animate-spin mb-2" />
-                      <p>Загружаем объявления…</p>
-                    </td>
-                  </tr>
-                ) : paginatedItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-500">
-                      По заданным критериям объектов не найдено.
-                      {hideSold && closedCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setHideSold(false)}
-                          className="ml-2 text-brand-500 hover:underline font-semibold"
-                        >
-                          Показать архив ({closedCount})
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedItems.map((item) => {
-                    const profit = item.predicted_price - item.actual_price;
-                    const isSelected = selectedItem?.offer_id === item.offer_id;
-                    const isClosed = Boolean(item.is_closed);
-                    const hasPriceChange =
-                      item.price_old != null &&
-                      item.price_old > 0 &&
-                      item.price_old !== item.actual_price;
-
-                    return (
-                      <tr
-                        key={item.offer_id}
-                        onClick={() =>
-                          runWithViewTransition('panel-toggle', () => setSelectedItem(item))
-                        }
-                        className={`cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-brand-50 dark:bg-brand-950/60 hover:bg-brand-100 dark:hover:bg-brand-950/80'
-                            : isClosed
-                            ? 'bg-slate-50/70 dark:bg-slate-900/40 opacity-80 hover:bg-slate-100 dark:hover:bg-slate-800/50'
-                            : 'hover:bg-slate-100 dark:hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <td className="py-3.5 px-4 max-w-xs">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              aria-label={`Показать подробности: ${item.address || 'адрес не указан'}`}
-                              aria-pressed={isSelected}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                runWithViewTransition('panel-toggle', () => setSelectedItem(item));
-                              }}
-                              className="font-semibold text-left text-slate-900 dark:text-slate-100 underline-offset-2 hover:underline"
-                            >
-                              {item.address || 'Адрес не указан'}
-                            </button>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                            {isClosed && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30">
-                                СНЯТО
-                              </span>
-                            )}
-                            {isClosed && item.days_on_market !== undefined && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
-                                <Clock className="w-2.5 h-2.5" />
-                                Экспозиция: {item.days_on_market} дн.
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          <div className="font-bold text-slate-900 dark:text-slate-200">
-                            {item.rooms === 0 ? 'Студия' : `${item.rooms}-комн.`}
-                          </div>
-                          <div className="text-slate-500 dark:text-slate-400 text-[11px] font-mono tabular-nums">
-                            {item.area_total.toFixed(1)} м²
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-slate-200 whitespace-nowrap">
-                          {formatNum(item.actual_price)} ₽
-                          {hasPriceChange && (
-                            <div className="text-[10px] font-normal flex items-center justify-end gap-1">
-                              <span className="line-through text-slate-400">
-                                {formatNum(item.price_old)} ₽
-                              </span>
-                              {item.price_change_pct != null && (
-                                <span
-                                  className={
-                                    item.price_change_pct < 0
-                                      ? 'text-emerald-500 font-semibold'
-                                      : 'text-rose-400 font-semibold'
-                                  }
-                                >
-                                  {item.price_change_pct > 0 ? '+' : ''}
-                                  {item.price_change_pct.toFixed(1)}%
-                                </span>
-                              )}
-                            </div>
-                          )}
-              <div className="text-[10px] text-slate-500 font-normal">
-                            {formatNum(item.actual_price / item.area_total)} ₽/м²
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-brand-600 dark:text-brand-300 whitespace-nowrap">
-                          {formatNum(item.predicted_price)} ₽
-                          <div className="text-[10px] text-slate-500 font-normal">
-                            {formatNum(item.predicted_price / item.area_total)} ₽/м²
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono tabular-nums bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                            {item.undervalued_pct.toFixed(1)}%
-                          </span>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                          {profit > 0 ? '+' : profit < 0 ? '−' : ''}{formatNum(Math.abs(profit))} ₽
-                        </td>
-
-                        <td className="py-3.5 px-4 text-center whitespace-nowrap font-mono tabular-nums">
-                          <div className="text-slate-700 dark:text-slate-300 font-medium">
-                            {item.urban_quality_index.toFixed(0)}/100
-                          </div>
-                          {selectedCity !== 'saratov' && item.dist_metro_m >= 0 && (
-                            <div className="text-[10px] text-slate-600 dark:text-slate-400">
-                              До метро {Math.round(item.dist_metro_m)} м
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="lg:hidden p-3 space-y-3 max-h-[640px] overflow-y-auto">
-            {loading ? (
-              <div className="py-10 text-center text-sm text-slate-500" role="status">Обновляем список…</div>
-            ) : paginatedItems.length === 0 ? (
-              <div className="py-10 text-center text-sm text-slate-500">
-                По выбранным условиям объявлений нет.
-                {hideSold && closedCount > 0 && (
-                  <button type="button" onClick={() => setHideSold(false)} className="ml-2 font-semibold text-brand-700 dark:text-brand-300 underline underline-offset-2">Показать архив</button>
-                )}
-              </div>
-            ) : paginatedItems.map((item) => {
-              const isSelected = selectedItem?.offer_id === item.offer_id;
-              return (
-                <button key={item.offer_id} type="button" aria-pressed={isSelected} onClick={() => runWithViewTransition('panel-toggle', () => setSelectedItem(item))} className={`w-full text-left rounded-xl border p-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${isSelected ? 'border-brand-600 bg-brand-50 dark:bg-brand-950/40' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'}`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="font-semibold text-sm text-slate-900 dark:text-white leading-snug">{item.address || 'Адрес не указан'}</span>
-                    {item.is_closed && <span className="shrink-0 rounded-md bg-amber-100 dark:bg-amber-950/50 px-2 py-1 text-[10px] font-semibold text-amber-800 dark:text-amber-200">Снято</span>}
-                  </div>
-                  <span className="block mt-1 text-xs text-slate-500">{item.rooms === 0 ? 'Студия' : `${item.rooms}-комн.`} · {item.area_total.toFixed(1)} м²</span>
-                  <span className="grid grid-cols-3 gap-2 mt-3">
-                    <span><span className="block text-[10px] text-slate-500">Цена в объявлении</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-white">{formatNum(item.actual_price)} ₽</span></span>
-                    <span><span className="block text-[10px] text-slate-500">Оценка модели</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-brand-800 dark:text-brand-300">{formatNum(item.predicted_price)} ₽</span></span>
-                    <span><span className="block text-[10px] text-slate-500">Цена ниже оценки</span><span className="block mt-0.5 text-xs font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-300">{item.undervalued_pct.toFixed(1)}%</span></span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Pagination Controls (Icon-only buttons per /building-data-apps) */}
-          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono tabular-nums">
-              Показано {paginatedItems.length} из {filteredItems.length} объектов (стр. {currentPage} из{' '}
-              {totalPages})
-              {!hideSold && ` • Архив: показано ${loadedClosedCount} из ${closedCount}`}
-            </span>
-
-            <div className="flex items-center space-x-1">
-              <button
-                type="button"
-                aria-label="Первая страница"
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage(1)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronsLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Предыдущая страница"
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Следующая страница"
-                disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                aria-label="Последняя страница"
-                disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage(totalPages)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronsRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <dialog ref={inspector} className="listing-sheet" aria-label="Сведения об объявлении"
-          onClose={() => setSelectedItem(null)} onClick={event => {
-            if (event.target === event.currentTarget) inspector.current?.close();
-          }}>
-          {selectedItem && (
-          <div className="p-5 sm:p-6 space-y-5">
-            <div className="flex items-start justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-brand-500/15 text-brand-600 dark:text-brand-300">
-                    Сведения об объявлении
-                  </span>
-                  {selectedItem.is_closed ? (
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30">
-                      СНЯТО
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30">
-                      Активно
-                    </span>
-                  )}
-                </div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mt-1.5">
-                  {selectedItem.rooms === 0 ? 'Студия' : `${selectedItem.rooms}-комн. квартира`},{' '}
-                  {selectedItem.area_total.toFixed(1)} м²
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center mt-0.5">
-                  <MapPin className="w-3.5 h-3.5 mr-1 text-brand-400 shrink-0" />
-                  <span>{selectedItem.address}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Закрыть объявление"
-                onClick={() => inspector.current?.close()}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="space-y-2.5 pt-2">
-              {onEvaluateAnomaly && (
-                <button
-                  type="button"
-                  onClick={() => onEvaluateAnomaly(selectedItem)}
-                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-white bg-brand-700 hover:bg-brand-800 transition-colors flex items-center justify-center space-x-2 shadow-lg shadow-brand-600/25"
-                >
-                  <Calculator className="w-4 h-4" />
-                  <span>Сравнить с оценкой</span>
-                </button>
-              )}
-
-              {selectedItem.url && (
-                <a
-                  href={selectedItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center space-x-2"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Открыть карточку объявления</span>
-                </a>
-              )}
-            </div>
-
-            {/* Lifecycle Status & Live Check Block */}
-            <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 text-xs space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Статус объявления:</span>
-                <span
-                  className={`font-bold ${
-                    selectedItem.is_closed
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-emerald-600 dark:text-emerald-400'
-                  }`}
-                >
-                  {selectedItem.is_closed ? 'Снято' : 'Активно'}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500 dark:text-slate-400">Последняя проверка:</span>
-                <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                  {formatDateTime(selectedItem.last_checked_at)}
-                </span>
-              </div>
-
-              {(selectedItem.is_closed || selectedItem.days_on_market !== undefined) && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {selectedItem.is_closed ? 'Срок экспозиции:' : 'На рынке:'}
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-300">
-                    {selectedItem.days_on_market ?? 0} дн.
-                  </span>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleCheckActuality}
-                disabled={checkingActuality}
-                className="w-full mt-1 py-2 px-3 rounded-lg font-semibold text-xs text-brand-700 dark:text-brand-200 bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
-              >
-                {checkingActuality ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {checkingActuality ? 'Проверяем карточку...' : 'Проверить актуальность'}
-                </span>
-              </button>
-
-              {actualityFeedback && (
-                <div
-                  className={`p-2 rounded-lg border text-[11px] flex items-start space-x-1.5 ${
-                    actualityFeedback.type === 'active'
-                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                      : actualityFeedback.type === 'closed'
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                      : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
-                  }`}
-                >
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>{actualityFeedback.message}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Price & Margin Stacked Blocks */}
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/70 rounded-xl p-3">
-                <span className="text-slate-500 dark:text-slate-400 block">Цена в объявлении</span>
-                <span className="text-base font-extrabold text-slate-900 dark:text-white font-mono tabular-nums mt-0.5 block">
-                  {selectedItem.actual_price.toLocaleString('ru-RU')} ₽
-                </span>
-                {selectedItem.price_old != null &&
-                  selectedItem.price_old > 0 &&
-                  selectedItem.price_old !== selectedItem.actual_price && (
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400 block mt-0.5">
-                      <span className="line-through">
-                        {selectedItem.price_old.toLocaleString('ru-RU')} ₽
-                      </span>
-                      {selectedItem.price_change_pct != null && (
-                        <span
-                          className={`ml-1.5 font-semibold ${
-                            selectedItem.price_change_pct < 0 ? 'text-emerald-500' : 'text-rose-400'
-                          }`}
-                        >
-                          {selectedItem.price_change_pct > 0 ? '+' : ''}
-                          {selectedItem.price_change_pct.toFixed(1)}%
-                        </span>
-                      )}
-                    </span>
-                  )}
-              </div>
-              <div className="bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/70 rounded-xl p-3">
-                <span className="text-slate-500 dark:text-slate-400 block">Оценка CatBoost</span>
-                <span className="text-base font-extrabold text-brand-600 dark:text-brand-300 font-mono tabular-nums mt-0.5 block">
-                  {selectedItem.predicted_price.toLocaleString('ru-RU')} ₽
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3.5 text-xs flex items-center justify-between">
-              <div>
-                <span className="text-emerald-700 dark:text-emerald-300 font-semibold block">
-              Оценка минус цена объявления
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Не подтверждает прибыль от перепродажи
-                </span>
-              </div>
-              <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
-                {(selectedItem.predicted_price - selectedItem.actual_price) > 0 ? '+' : (selectedItem.predicted_price - selectedItem.actual_price) < 0 ? '−' : ''}{Math.abs(selectedItem.predicted_price - selectedItem.actual_price).toLocaleString('ru-RU')} ₽
-              </span>
-            </div>
-
-            {/* Price History Mini-Chart (Recharts) */}
-            <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-brand-500" />
-                  <span>История цены</span>
-                </span>
-                <span className="text-[10px] font-mono tabular-nums text-slate-400">
-                  {loadingHistory
-                    ? 'Загрузка...'
-                    : `${priceHistoryChartData.length} ${
-                        priceHistoryChartData.length === 1 ? 'срез' : 'среза(ов)'
-                      }`}
-                </span>
-              </div>
-
-              <div className="h-28 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={priceHistoryChartData}
-                    margin={{ top: 6, right: 8, left: -12, bottom: 0 }}
-                  >
-                    <defs>
-                      <linearGradient id="priceHistoryFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#0071eb" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#0071eb" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.25} />
-                    <XAxis
-                      dataKey="dateLabel"
-                      tick={{ fontSize: 10, fill: '#94a3b8' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      dataKey="priceMln"
-                      tick={{ fontSize: 10, fill: '#94a3b8' }}
-                      unit="M"
-                      axisLine={false}
-                      tickLine={false}
-                      domain={['dataMin - 0.5', 'dataMax + 0.5']}
-                    />
-                    <Tooltip
-                      formatter={(_value: any, _name: any, item: any) => [
-                        `${Number(item?.payload?.price ?? 0).toLocaleString('ru-RU')} ₽`,
-                        'Цена',
-                      ]}
-                      labelFormatter={(_label: any, payload: any) =>
-                        payload?.[0]?.payload?.fullDate || ''
-                      }
-                      contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: '8px',
-                        color: '#f8fafc',
-                        fontSize: '11px',
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="priceMln"
-                      stroke="#0071eb"
-                      strokeWidth={2}
-                      fill="url(#priceHistoryFill)"
-                      dot={{ r: 3.5, fill: '#62aeff', stroke: '#005bbc', strokeWidth: 1.5 }}
-                      activeDot={{ r: 5 }}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-
-              {priceHistoryChartData.length <= 1 && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Зафиксирован 1 ценовой срез — при дальнейших перепроверках график отразит каждое изменение.
-                </p>
-              )}
-            </div>
-
-            {/* Sparkline Progress Indicators */}
-            <div className="space-y-3 text-xs">
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-slate-500 dark:text-slate-400">Ниже оценки модели</span>
-                  <span className="font-mono tabular-nums font-bold text-emerald-500">
-                    {selectedItem.undervalued_pct.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-emerald-500 rounded-full"
-                    style={{ width: `${Math.min(100, selectedItem.undervalued_pct * 2)}%` }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-slate-500 dark:text-slate-400">Индекс инфраструктуры Q(h)</span>
-                  <span className="font-mono tabular-nums font-bold text-sky-400">
-                    {selectedItem.urban_quality_index.toFixed(1)} / 100
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-sky-500 rounded-full"
-                    style={{ width: `${Math.min(100, selectedItem.urban_quality_index)}%` }}
-                  />
-                </div>
-              </div>
-
-              {selectedCity !== 'saratov' && selectedItem.dist_metro_m >= 0 && (
-                <p className="pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                  До метро: {Math.round(selectedItem.dist_metro_m)} м
-                </p>
-              )}
-            </div>
-
-
-          </div>
-          )}
-        </dialog>
-      </div>
-    </div>
-  );
-};
+        {advanced && <form id="offer-filters" aria-label="Бюджет, площадь и даты" className="offer-advanced" onSubmit={event => {
+          event.preventDefault();const issue = filtersError(draft);setValidation(issue);
+          if (!issue) {setFilters(previous => ({...draft, drop: previous.drop, favorites: previous.favorites}));setAdvanced(false);advancedTrigger.current?.focus({preventScroll:true});}
+        }}>
+          <RadarDateAndBounds value={draft} onChange={setDraft} />
+          <p className="offer-muted">Публикация берётся с площадки. Если год восстановлен, это указано в карточке. Первая фиксация — день первого появления в нашей выгрузке.</p>
+          {validation && <p role="alert" className="offer-filter-error">{validation}</p>}
+          <button type="submit" className="estimate-button">Применить фильтры</button>
+        </form>}
+      </>}
+      {compact && visible && sheetOpen && <RadarFilterSheet initial={filterValues} loading={status === 'loading'}
+        onApply={value => { quickChange(value); closeSheet(); }} onReset={() => { reset(true); closeSheet(); }}
+        onRefresh={() => { setReload(value => value + 1); closeSheet(); }} onClose={closeSheet} />}
+    </section>
+    {status === 'loading' ? <p className="offer-state" role="status">Загружаем объявления…</p> : status === 'error' ? <div className="offer-state"><p role="alert">Не удалось обновить список. Проверьте соединение.</p>
+        {compact && <button type="button" className="control-button radar-retry" onClick={() => setReload(value => value + 1)}>Повторить</button>}</div>
+      : <section aria-label="Предложения" className="offer-results">
+        {data?.invalid_count ? <p className="offer-muted" role="status">Не показаны карточки с некорректными числовыми параметрами: {formatNum(data.invalid_count)}.</p> : null}
+        <div className="offer-results-head"><p><strong>{formatNum(matching.length)}</strong> из {formatNum(data?.total_found)} по фильтрам</p>
+          <p className="radar-freshness">Последняя запись в выборке: {radarTimestampLabel(data?.observed_at, selectedCity) ?? 'дата неизвестна'}</p></div>
+        {!current.length ? <p className="offer-state" role="status">По заданным критериям объектов не найдено.</p> : <>
+          <table className="offer-table" role="table" aria-label="Список предложений">
+            <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Квартира</th><th scope="col" role="columnheader">Цена предложения</th><th scope="col" role="columnheader">Ниже оценки модели</th><th scope="col" role="columnheader">Последняя перепроверка</th></tr></thead>
+            <tbody role="rowgroup">{current.map(item => {
+              const key = offerKey(item, selectedCity);
+              return <tr key={key} role="row">
+                <td role="cell" className="offer-row-address"><button type="button" id={`radar-${key}`} className="offer-open" aria-label={`Показать подробности: ${item.address}`} onClick={event => {
+                  const identity = offerIdentity(item, selectedCity);
+                  if (!identity) return;
+                  originalFocus.current = event.currentTarget;
+                  rememberedOffers.current.set(key, item);
+                  setRadarTrail({ offer: identity, origin: 'anomalies', filters: publicFilters, page: pageNumber, scroll: window.scrollY });
+                }}>{item.address}</button>
+                  <span>{item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`} · {formatDecimal(item.area_total)} м² · {SOURCE_NAMES[item.source ?? ''] ?? 'Выгрузка'}
+                    {saved.has(key) && <> · <Heart size={13} fill="currentColor" aria-label="В избранном" /></>}
+                    {item.is_closed && ' · Снято'}</span>
+                </td>
+                <td role="cell" className="offer-row-price"><span className="offer-mobile-label">Цена</span><strong>{formatRub(item.actual_price)}</strong></td>
+                <td role="cell" className="offer-row-spread"><span className="offer-mobile-label">Ниже оценки модели</span><strong>{formatDecimal(item.undervalued_pct)}%</strong>
+                  {requiresListingReview(item) && <small className="offer-review-text">Требует проверки</small>}</td>
+                <td role="cell" className="offer-row-date"><span className="offer-mobile-label">Перепроверка</span>{radarTimestampLabel(item.last_recheck_at, selectedCity) ?? 'Нет записи'}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+          {pages > 1 && <nav aria-label="Страницы предложений" className="offer-pagination">
+            <button type="button" className="control-button" disabled={pageNumber === 1} aria-label="Предыдущая страница" onClick={() => setPage(pageNumber - 1)}><ChevronLeft size={17} /></button>
+            <span>Страница {pageNumber} из {pages}</span>
+            <button type="button" className="control-button" disabled={pageNumber === pages} aria-label="Следующая страница" onClick={() => setPage(pageNumber + 1)}><ChevronRight size={17} /></button>
+          </nav>}
+        </>}
+      </section>}
+    {visible && trail && !selection && status === 'ready' && <p role="status" className="offer-muted">Не удалось найти выбранное объявление в сохранённой выборке.</p>}
+    {selection && visible && <RadarOfferDetail key={offerKey(selection, selectedCity)} item={selection} city={selectedCity} saved={saved.has(offerKey(selection, selectedCity))} onClose={closeDetail}
+      onToggleSaved={() => setOfferFavorite(selection, selectedCity, !saved.has(offerKey(selection, selectedCity)))}
+      onEvaluate={onEvaluateAnomaly ? () => onEvaluateAnomaly(selection, trail) : undefined}
+      onShowMap={onShowMap && trail ? () => onShowMap(selection, trail) : undefined} />}
+  </section>;
+}

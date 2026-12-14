@@ -1,0 +1,363 @@
+"""Read-only market radar: saved forecasts and independently dated offer observations."""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from collections import defaultdict
+from datetime import date, datetime, timezone
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
+
+from .market_map import BBOX, _signature
+from .valuation_catalog import City, _date, _number, _status, _timestamp, listing_key
+
+ROOT = Path(__file__).resolve().parents[2] / 'data'
+FORECASTS = Path(__file__).resolve().parents[1] / 'models'
+SOURCES = {'avito', 'cian', 'yandex'}
+OFFER_NUMBER = re.compile(r'\d{1,32}')
+ZONES = {city: ZoneInfo('Europe/Saratov' if city == 'saratov' else 'Europe/Moscow') for city in BBOX}
+MONTHS = {name: n for n, name in enumerate('января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(), 1)}
+router = APIRouter(prefix='/api/v1/offer-radar', tags=['Offer radar'])
+_cache = {}
+_locks = {city: Lock() for city in BBOX}
+
+
+def _rows(path, fields, accepted=None):
+    if accepted is not None and not accepted:
+        return
+    with path.open(encoding='utf-8-sig', newline='') as file:
+        reader = csv.reader(file)
+        indexes = [(i, name) for i, name in enumerate(next(reader, ())) if name in fields]
+        last = indexes[-1][0] if indexes else -1
+        columns = {name: i for i, name in indexes}
+        source, offer_id = columns.get('source'), columns.get('offer_id')
+        if accepted is not None and (source is None or offer_id is None):
+            return
+        for cells in reader:
+            size = len(cells)
+            if size > last:
+                # The CSV reader still handles quoted/multiline rows. Avoid building
+                # metadata dicts for the vast majority of offers outside the shortlist.
+                if accepted is not None and (cells[source].strip(), cells[offer_id].strip()) not in accepted:
+                    continue
+                yield {name: cells[i] for i, name in indexes}
+            else:
+                row = {name: cells[i] for i, name in indexes if i < size}
+                if accepted is None or _identity(row) in accepted:
+                    yield row
+
+
+def _events(path):
+    if not path.is_file():
+        return
+    with path.open(encoding='utf-8') as file:
+        for line in file:
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict):
+                yield item
+
+
+def _identity(row):
+    source, offer_id = str(row.get('source') or '').strip(), str(row.get('offer_id') or '').strip()
+    return (source, offer_id) if source in SOURCES and OFFER_NUMBER.fullmatch(offer_id) else None
+
+
+def _latest(*items):
+    return max((stamp for stamp in items if stamp), key=_timestamp, default=None)
+
+
+def _earliest(*items):
+    return min((stamp for stamp in items if stamp), key=_timestamp, default=None)
+
+
+def _market_day(iso, city):
+    return datetime.fromisoformat(iso).astimezone(ZONES[city]).date()
+
+
+def publication(raw, collected, city):
+    """Keep the displayed source label. A restored year is marked, never claimed as reported."""
+    label = str(raw or '').strip()[:100] or None
+    if not label:
+        return None, None, None
+    reference = _market_day(collected, city) if collected else None
+    try:
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?', label):
+            value = date.fromisoformat(label[:10])
+            if reference is None or value <= reference:
+                return value.isoformat(), 'reported', label
+            return None, None, label
+        match = re.fullmatch(r'(\d{1,2})\s+([а-яё]+)(?:\s+(\d{4})(?:\s*г\.?)?)?(?:\s+в\s+\d{1,2}:\d{2})?', label.casefold())
+        if not match or match[2] not in MONTHS:
+            return None, None, label
+        day, month, year = int(match[1]), MONTHS[match[2]], match[3]
+        if year:
+            value = date(int(year), month, day)
+            if reference is None or value <= reference:
+                return value.isoformat(), 'reported', label
+        elif reference:
+            years = [reference.year, reference.year - 1]
+            for guessed_year in years:
+                try:
+                    value = date(guessed_year, month, day)
+                except ValueError:
+                    continue
+                if value <= reference:
+                    return value.isoformat(), 'reconstructed', label
+    except (ValueError, OverflowError):
+        pass
+    return None, None, label
+
+
+def _location(record, city):
+    ymin, ymax, xmin, xmax = BBOX[city]
+    y, x = _number(record.get('latitude'), ymin, ymax), _number(record.get('longitude'), xmin, xmax)
+    return (y, x) if y is not None and x is not None else (None, None)
+
+
+def _history(city, observations):
+    latest_by_day = {}
+    for stamp, (price, status) in sorted(observations.items(), key=lambda event: _timestamp(event[0])):
+        if status != 'observed' or price is None:
+            continue
+        day = _market_day(stamp, city).isoformat()
+        latest_by_day[day] = {'checked_at': stamp, 'day': day, 'price': price, 'is_closed': False}
+    return list(latest_by_day.values())
+
+
+def _price_drop(history):
+    if len(history) < 2:
+        return None
+    latest = history[-1]['price']
+    previous = next((point['price'] for point in reversed(history[:-1]) if point['price'] != latest), None)
+    return round(100 * (previous - latest) / previous, 4) if previous and previous > latest else None
+
+
+def _observe(timeline, conflicts, stamp, price, status):
+    if not stamp or status == 'unknown':
+        return
+    stamp = datetime.fromisoformat(stamp).astimezone(timezone.utc).isoformat()
+    if stamp in conflicts:
+        return
+    old = timeline.get(stamp)
+    if old is not None:
+        if old[1] != status or (old[0] is not None and price is not None and old[0] != price):
+            conflicts.add(stamp)
+            timeline[stamp] = None, 'unknown'
+            return
+        if price is None:
+            return
+    timeline[stamp] = price, status
+
+
+FORECAST_FIELDS = {'source','offer_id','city','url','address','rooms','area_total','floor','floors_total', 'price',
+                   'predicted_price','h3_res8','is_closed','first_seen_at','last_checked_at'}
+CATALOG_FIELDS = {'source','offer_id','url','address','first_seen_at','parsed_at','last_checked_at','publication_date',
+                  'price','is_closed','latitude','longitude','is_share'}
+
+
+class RadarData:
+    def __init__(self, city: City, forecasts: Path, listings: Path, logs: tuple[Path, ...]):
+        self.items, self.histories = {}, {}
+        self.invalid_count = 0
+        saved = {}
+        for row in _rows(forecasts, FORECAST_FIELDS):
+            key = _identity(row)
+            if not key or (row.get('city') and row['city'] != city):
+                self.invalid_count += 1
+                continue
+            saved[key] = row
+        observed = defaultdict(dict)
+        conflicts = defaultdict(set)
+        first_seen = {}
+        checked = {}
+        metadata = {}
+
+        def observe(key, stamp, price, status):
+            _observe(observed[key], conflicts[key], stamp, price, status)
+
+        for row in _rows(listings, CATALOG_FIELDS, saved):
+            key = _identity(row)
+            captured, first, last = _date(row.get('parsed_at')), _date(row.get('first_seen_at')), _date(row.get('last_checked_at'))
+            first_seen[key] = _earliest(first_seen.get(key), first, captured)
+            latest = _latest(captured, last)
+            if last and (captured or first) and _timestamp(last) > _timestamp(captured or first):
+                checked[key] = _latest(checked.get(key), last)
+            observe(key, latest, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
+            previous = metadata.get(key)
+            if previous is None or _timestamp(captured) >= _timestamp(previous[0]):
+                metadata[key] = captured, row
+
+        for log in logs:
+            for row in _events(log):
+                key = _identity(row)
+                if key not in saved or (row.get('city') and row['city'] != city):
+                    continue
+                stamp = _date(row.get('last_checked_at') or row.get('checked_at'))
+                status = _status(row.get('is_closed'))
+                if not stamp or status == 'unknown':
+                    continue
+                checked[key] = _latest(checked.get(key), stamp)
+                first_seen[key] = _earliest(first_seen.get(key), _date(row.get('first_seen_at')), stamp)
+                observe(key, stamp, _number(row.get('price'), 1, 1e11), status)
+
+        for key, row in saved.items():
+            captured, details = metadata.get(key, (None, {}))
+            if str(details.get('is_share') or '').lower() in {'true','yes','1','1.0','да'}:
+                self.invalid_count += 1
+                continue
+            grade = _number(row.get('predicted_price'), 1, 1e11)
+            area = _number(row.get('area_total'), 1, 500)
+            rooms = _number(row.get('rooms'), 0, 10, True)
+            if grade is None or area is None or rooms is None:
+                self.invalid_count += 1
+                continue
+            price_at_snapshot = _number(row.get('price'), 1, 1e11)
+            first = _earliest(first_seen.get(key), _date(row.get('first_seen_at')))
+            fallback_last = _latest(_date(row.get('last_checked_at')), first)
+            if first and _timestamp(fallback_last) > _timestamp(first):
+                checked[key] = _latest(checked.get(key), fallback_last)
+            seq = observed.get(key, {})
+            # Forecast exports supply the saved current quote, not an earlier quote at first_seen.
+            # Their fallback timestamps never add price history: only catalogue and log evidence does.
+            sorted_events = sorted(seq.items(), key=lambda event: _timestamp(event[0]))
+            price = next((p for _, (p, state) in reversed(sorted_events) if p is not None and state == 'observed'), price_at_snapshot)
+            if price_at_snapshot is None or price is None:
+                self.invalid_count += 1
+                continue
+            latest_state = next((state for _, (_, state) in reversed(sorted_events) if state != 'unknown'), _status(row.get('is_closed')))
+            history = _history(city, seq)
+            self.histories[key] = history
+            published, precision, publication_label = publication(details.get('publication_date'), captured, city)
+            y, x = _location(details, city)
+            parsed_link = listing_key(details.get('url') or row.get('url') or '')
+            self.items[key] = {
+                'offer_id': key[1], 'source': key[0], 'city': city,
+                'address': str(details.get('address') or row.get('address') or 'Адрес не указан')[:260],
+                'rooms': rooms, 'area_total': area, 'floor': _number(row.get('floor'), 1, 100, True),
+                'floors_total': _number(row.get('floors_total'), 1, 100, True), 'h3_res8': row.get('h3_res8') or '',
+                'latitude': y, 'longitude': x, 'url': parsed_link[1] if parsed_link and parsed_link[0] == key else None,
+                'predicted_price': grade, 'actual_price': price, 'undervalued_pct': round(100 * (grade - price) / grade, 4),
+                'is_closed': latest_state == 'withdrawn', 'snapshot_status': latest_state,
+                'published_on': published, 'publication_precision': precision, 'publication_label': publication_label,
+                'first_seen_at': first, 'snapshot_at': captured, 'last_recheck_at': checked.get(key),
+                'last_checked_at': checked.get(key), 'price_observed_at': history[-1]['checked_at'] if history else None,
+                'price_drop_pct': _price_drop(history),
+            }
+
+
+def _data(city):
+    forecasts = FORECASTS / f'undervalued_anomalies_{city}.csv'
+    listings = ROOT / 'processed' / city / 'enriched_listings.csv'
+    logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
+                 for filename in ('price_history.jsonl','actuality_state.jsonl'))
+    try:
+        signature = tuple(_signature(path) for path in (forecasts, listings, *logs))
+        if signature[0] is None or signature[1] is None:
+            raise HTTPException(503, 'Сохранённые прогнозы или локальная выгрузка города недоступны.')
+        with _locks[city]:
+            cached = _cache.get(city)
+            if cached and cached[0] == signature:
+                return cached[1]
+            data = RadarData(city, forecasts, listings, logs)
+            _cache[city] = (signature, data)
+            return data
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise HTTPException(503, 'Не удалось прочитать данные радара.') from exc
+
+
+@router.get('')
+def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)):
+    data = _data(city)
+    items = sorted((item for item in data.items.values() if item['undervalued_pct'] >= min_undervalued_pct),
+                   key=lambda row: (-row['undervalued_pct'], row['source'], row['offer_id']))
+    closed = sum(row['is_closed'] for row in items)
+    unknown = sum(row['snapshot_status'] == 'unknown' for row in items)
+    # Rows are already validated JSON primitives, without model/datetime objects.
+    return JSONResponse({'items': items, 'total_found': len(items), 'active_count': len(items) - closed - unknown,
+                         'closed_count': closed, 'unknown_count': unknown, 'invalid_count': data.invalid_count,
+                         'observed_at': max((row['last_recheck_at'] or row['snapshot_at'] for row in items if row['last_recheck_at'] or row['snapshot_at']),
+                                            key=_timestamp, default=None)})
+
+
+_saved_cache = {city: {} for city in BBOX}
+
+
+def _saved_catalog(city, keys):
+    listings = ROOT / 'processed' / city / 'enriched_listings.csv'
+    logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
+                 for filename in ('price_history.jsonl','actuality_state.jsonl'))
+    try:
+        signature = tuple(_signature(path) for path in (listings, *logs))
+        if not any(signature):
+            raise HTTPException(503, 'Локальные наблюдения города недоступны.')
+        with _locks[city]:
+            cache = _saved_cache[city]
+            token = signature, frozenset(keys)
+            if token in cache:
+                return cache[token]
+            selected = set(keys)
+            timelines, conflicts, checked = defaultdict(dict), defaultdict(set), {}
+            if signature[0] is not None:
+                for row in _rows(listings, CATALOG_FIELDS, selected):
+                    key = _identity(row)
+                    collected = _date(row.get('parsed_at')) or _date(row.get('first_seen_at'))
+                    last = _date(row.get('last_checked_at'))
+                    if collected and last and _timestamp(last) > _timestamp(collected):
+                        checked[key] = _latest(checked.get(key), last)
+                    stamp = _latest(collected, last)
+                    _observe(timelines[key], conflicts[key], stamp, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
+            for log in logs:
+                for row in _events(log):
+                    key = _identity(row)
+                    if key not in selected or (row.get('city') and row['city'] != city):
+                        continue
+                    stamp = _date(row.get('last_checked_at') or row.get('checked_at'))
+                    state = _status(row.get('is_closed'))
+                    if stamp and state != 'unknown':
+                        checked[key] = _latest(checked.get(key), stamp)
+                        _observe(timelines[key], conflicts[key], stamp, _number(row.get('price'), 1, 1e11), state)
+            items = []
+            for key in keys:
+                events = sorted(timelines.get(key, {}).items(), reverse=True)
+                if not events and key not in checked:
+                    continue
+                last_price_at, price = next(((stamp, price) for stamp, (price, state) in events if state == 'observed' and price is not None), (None, None))
+                state = next((state for _, (_, state) in events if state != 'unknown'), 'unknown')
+                items.append({'offer_id': key[1], 'source': key[0], 'latest_price': price, 'price_observed_at': last_price_at,
+                              'last_recheck_at': checked.get(key), 'status': state})
+            if len(cache) >= 12:
+                cache.clear()
+            cache[token] = items
+            return items
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise HTTPException(503, 'Не удалось прочитать локальные наблюдения.') from exc
+
+
+@router.get('/observations')
+def saved_observations(city: City, offers: list[str] = Query(max_length=50)):
+    keys = []
+    for value in dict.fromkeys(offers):
+        if not re.fullmatch(r'(avito|cian|yandex):\d{1,32}', value):
+            raise HTTPException(422, 'Некорректный ключ объявления.')
+        keys.append(tuple(value.split(':', 1)))
+    return {'city': city, 'items': _saved_catalog(city, keys)}
+
+
+@router.get('/{source}/{offer_id}')
+def radar_history(source: Literal['avito','cian','yandex'], offer_id: str, city: City):
+    if not OFFER_NUMBER.fullmatch(offer_id):
+        raise HTTPException(422, 'Некорректный номер объявления.')
+    data = _data(city)
+    if (source, offer_id) not in data.items:
+        raise HTTPException(404, 'Объявление отсутствует в сохранённой выборке радара.')
+    return {'city': city, 'offer_id': offer_id, 'source': source, 'history': data.histories.get((source, offer_id), [])}
