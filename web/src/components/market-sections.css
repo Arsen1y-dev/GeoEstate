@@ -157,3 +157,35 @@
 .research-toolbar button { min-height: 2.75rem; }
 .research-content .market-report-filter { width: fit-content; }
 .research-content .service-freshness { margin-block: 0; }
+
+.market-section.favorite-changes { padding-block: 0; }
+.favorite-changes summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: .55rem;
+  min-height: 2.75rem;
+  padding-block: .35rem;
+  cursor: pointer;
+  font-size: .925rem;
+  font-weight: 630;
+  list-style: none;
+}
+.favorite-changes summary::-webkit-details-marker { display: none; }
+.favorite-changes-count { grid-row: 2; color: var(--secondary); font-size: .8rem; font-weight: 500; }
+.favorite-changes summary svg { grid-area: 1 / 2 / span 2; color: var(--secondary); }
+.favorite-changes[open] summary svg { transform: rotate(180deg); }
+.favorite-changes-body { padding-block: .55rem .8rem; border-top: 1px solid var(--line); }
+.favorite-changes-body > p + p { margin-top: .35rem; }
+.favorite-changes-body li { padding-bottom: .5rem; }
+.favorite-changes-body li + li { border-top: 1px solid var(--line); }
+.favorite-changes-body li button { min-height: 2.75rem; min-width: 2.75rem; white-space: normal; text-align: left; justify-content: flex-start; }
+.favorite-change-value { font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.favorite-changes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1rem; padding-block: .55rem .35rem; }
+.favorite-changes-actions p { flex: 1 1 16rem; }
+.favorite-changes-actions .control-button { min-height: 2.75rem; }
+@media (min-width: 640px) {
+  .favorite-changes summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .favorite-changes-count { grid-row: auto; }
+  .favorite-changes summary svg { grid-area: auto; }
+}

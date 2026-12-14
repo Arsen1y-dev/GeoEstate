@@ -32,7 +32,8 @@ for _ in {1..100}; do
 done
 if [[ ! -s "$tmp/port" ]]; then cat "$tmp/http.log"; exit 1; fi
 
-CI=1 REAL_LOCAL=0 BROWSER_ENGINE=chromium \
-  GEOESTATE_HTTP="http://127.0.0.1:$(cat "$tmp/port")/" \
-  PLAYWRIGHT_MODULE="$PWD/.github/ci/browser/node_modules/playwright" \
-  node web/scripts/valuation-intent-validation.cjs
+export CI=1 REAL_LOCAL=0 BROWSER_ENGINE=chromium
+export GEOESTATE_HTTP="http://127.0.0.1:$(cat "$tmp/port")/"
+export PLAYWRIGHT_MODULE="$PWD/.github/ci/browser/node_modules/playwright"
+node web/scripts/valuation-intent-validation.cjs
+node web/scripts/favorite-review-validation.cjs

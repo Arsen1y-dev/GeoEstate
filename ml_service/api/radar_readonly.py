@@ -306,16 +306,24 @@ def _saved_catalog(city, keys):
             if token in cache:
                 return cache[token]
             selected = set(keys)
-            timelines, conflicts, checked = defaultdict(dict), defaultdict(set), {}
+            timelines, conflicts, checked, uncertain = defaultdict(dict), defaultdict(set), {}, {}
+
+            def observe(key, stamp, price, state):
+                if stamp and state == 'unknown':
+                    uncertain[key] = _latest(uncertain.get(key), stamp)
+                else:
+                    _observe(timelines[key], conflicts[key], stamp, price, state)
+
             if signature[0] is not None:
                 for row in _rows(listings, CATALOG_FIELDS, selected):
                     key = _identity(row)
-                    collected = _date(row.get('parsed_at')) or _date(row.get('first_seen_at'))
+                    captured = _date(row.get('parsed_at'))
+                    collected = captured or _date(row.get('first_seen_at'))
                     last = _date(row.get('last_checked_at'))
                     if collected and last and _timestamp(last) > _timestamp(collected):
                         checked[key] = _latest(checked.get(key), last)
-                    stamp = _latest(collected, last)
-                    _observe(timelines[key], conflicts[key], stamp, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
+                    # First seen is not an independently dated price/status observation.
+                    observe(key, _latest(captured, last), _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
             for log in logs:
                 for row in _events(log):
                     key = _identity(row)
@@ -325,16 +333,18 @@ def _saved_catalog(city, keys):
                     state = _status(row.get('is_closed'))
                     if stamp and state != 'unknown':
                         checked[key] = _latest(checked.get(key), stamp)
-                        _observe(timelines[key], conflicts[key], stamp, _number(row.get('price'), 1, 1e11), state)
+                    observe(key, stamp, _number(row.get('price'), 1, 1e11), state)
             items = []
             for key in keys:
                 events = sorted(timelines.get(key, {}).items(), reverse=True)
-                if not events and key not in checked:
+                if not events and key not in checked and key not in uncertain:
                     continue
                 last_price_at, price = next(((stamp, price) for stamp, (price, state) in events if state == 'observed' and price is not None), (None, None))
-                state = next((state for _, (_, state) in events if state != 'unknown'), 'unknown')
+                state_at, (_, state) = events[0] if events else (None, (None, 'unknown'))
+                if state == 'unknown' or _timestamp(uncertain.get(key)) > _timestamp(state_at):
+                    state_at, state = None, 'unknown'
                 items.append({'offer_id': key[1], 'source': key[0], 'latest_price': price, 'price_observed_at': last_price_at,
-                              'last_recheck_at': checked.get(key), 'status': state})
+                              'last_recheck_at': checked.get(key), 'status': state, 'status_observed_at': state_at})
             if len(cache) >= 12:
                 cache.clear()
             cache[token] = items

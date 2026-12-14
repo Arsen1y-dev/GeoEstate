@@ -83,7 +83,7 @@ jobs:
       - run: python -m unittest discover -s parser -p 'test_*.py' -v
 
   chromium:
-    name: Chromium Buyer and Seller fixtures
+    name: Chromium dashboard fixtures
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

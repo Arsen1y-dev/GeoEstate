@@ -428,5 +428,6 @@ export interface SavedOfferObservation {
   latest_price: number | null;
   price_observed_at: string | null;
   last_recheck_at: string | null;
+  status_observed_at?: string | null;
   status: 'observed' | 'withdrawn' | 'unknown';
 }

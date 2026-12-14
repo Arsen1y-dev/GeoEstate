@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import type { RadarOffer } from '../types';
 import { CITIES, isRadarOffer, offerKey, SOURCE_NAMES } from './radar';
+import { mergeReviewAnchor, type FavoriteReviewAnchor } from './favoriteReview';
 import { restoreFavoriteOrder, type FavoritePosition } from './favoriteOrder';
 
 const STORAGE_KEY = 'geoestate-favorite-offers-v1';
-export type FavoriteOffer = { key: string; savedAt: number; offer: RadarOffer };
+export type FavoriteOffer = { key: string; savedAt: number; offer: RadarOffer; review?: FavoriteReviewAnchor };
 const empty: FavoriteOffer[] = [];
 
 function decode(value: string | null): FavoriteOffer[] {
@@ -50,5 +51,23 @@ export function undoFavoriteOffer(entry: FavoriteOffer, position: FavoritePositi
   if (restored === stored) return;
   stored = restored;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* Keep in-memory restoration. */ }
+  emit();
+}
+
+export function saveFavoriteReviews(updates: { key: string; savedAt: number; anchor: FavoriteReviewAnchor }[]) {
+  if (!updates.length) return;
+  const byKey = new Map(updates.map(update => [update.key, update]));
+  let changed = false;
+  const next = stored.map(entry => {
+    const update = byKey.get(entry.key);
+    if (!update || update.savedAt !== entry.savedAt) return entry;
+    const review = mergeReviewAnchor(entry.review, update.anchor);
+    if (review === entry.review) return entry;
+    changed = true;
+    return { ...entry, review };
+  });
+  if (!changed) return;
+  stored = next;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* Current tab still retains the review. */ }
   emit();
 }

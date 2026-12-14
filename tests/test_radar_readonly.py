@@ -20,7 +20,7 @@ class RadarObservationTests(TestCase):
         self.processed = root / 'processed' / 'moscow'
         for path in (forecasts, self.raw, self.processed):
             path.mkdir(parents=True)
-        for name, value in (('ROOT', root), ('FORECASTS', forecasts), ('_cache', {})):
+        for name, value in (('ROOT', root), ('FORECASTS', forecasts), ('_cache', {}), ('_saved_cache', {c: {} for c in radar.BBOX})):
             patcher = patch.object(radar, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -98,3 +98,28 @@ class RadarObservationTests(TestCase):
         self.request('/yandex/999',404)
         self.request(expected=503,city='saratov')
         self.request('/yandex/unknown',422)
+
+    def test_saved_status_has_its_own_dated_evidence_and_no_first_seen_proxy(self):
+        with (self.processed / 'enriched_listings.csv').open('a', newline='') as file:
+            csv.writer(file).writerow(('yandex', '99', 'Только первая фиксация', 5e6, 1, self.initial, '', '', '18 ноября', '', ''))
+        self.write([self.event('2026-12-08T19:00:00Z', 6.4e6),
+                    self.event('2026-12-09T12:00:00Z', None, closed=1)])
+        result = self.request('/observations', offers=['yandex:72','yandex:99'])['items']
+        self.assertEqual(len(result), 1)
+        row = result[0]
+        self.assertEqual(row['status'], 'withdrawn')
+        self.assertEqual(row['status_observed_at'], '2026-12-09T12:00:00+00:00')
+        self.assertEqual(row['price_observed_at'], '2026-12-08T19:00:00+00:00')
+
+    def test_saved_newer_unknown_or_conflicted_status_does_not_assert_withdrawal(self):
+        self.write([self.event('2026-12-09T12:00:00Z', None, closed=1),
+                    self.event('2026-12-10T12:00:00Z', None, closed=None)])
+        [unknown] = self.request('/observations', offers=['yandex:72'])['items']
+        self.assertEqual(unknown['latest_price'], 7e6)
+        self.assertEqual((unknown['status'], unknown['status_observed_at']), ('unknown', None))
+        self.write([self.event('2026-12-09T12:00:00Z', None, closed=1),
+                    self.event('2026-12-09T15:00:00+03:00', 6.4e6),
+                    self.event('2026-12-09T12:00:00+00:00', None, closed=1)])
+        [conflict] = self.request('/observations', offers=['yandex:72'])['items']
+        self.assertEqual((conflict['status'], conflict['status_observed_at']), ('unknown', None))
+        self.assertEqual(conflict['price_observed_at'], self.initial)
