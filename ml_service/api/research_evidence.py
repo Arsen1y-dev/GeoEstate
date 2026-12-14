@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
-from .market_map import BBOX
+from .market_city import City, ENGELS, LEGACY_CITIES
 from .valuation_catalog import _number
 
 ARTIFACTS = Path(__file__).resolve().parents[1] / 'models'
@@ -26,6 +26,8 @@ def _city_evidence(city):
     path = ARTIFACTS / f'evaluation_metrics_{city}.json'
     unavailable = {'city': city, 'available': False, 'n_samples': None, 'validation': None,
                    'target': None, 'period_start': None, 'period_end': None, 'methods': []}
+    if city == ENGELS:
+        return unavailable  # No verified validation run; an artifact filename is not a release gate.
     try:
         with path.open(encoding='utf-8') as file:
             artifact = json.load(file)
@@ -53,5 +55,5 @@ def _city_evidence(city):
 
 
 @router.get('')
-def research_evidence():
-    return {'cities': [_city_evidence(city) for city in BBOX]}
+def research_evidence(city: City | None = None):
+    return {'cities': [_city_evidence(key) for key in ((city,) if city else LEGACY_CITIES)]}

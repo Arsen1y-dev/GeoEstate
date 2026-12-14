@@ -16,11 +16,12 @@ import h3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from .valuation_catalog import City, Record, _catalog, _parse_observed_at, _number, _status, _timestamp, _file_signature as _signature
+from .market_city import ENGELS, City, engels_boundary, matching_event, require_market_city
+from .valuation_catalog import Record, _catalog, _parse_observed_at, _number, _status, _timestamp, _file_signature as _signature
 
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 BBOX = {'moscow': (55.1, 56.2, 36.7, 38.4), 'spb': (59.45, 60.35, 29.4, 31.1),
-        'saratov': (51.2, 52.1, 45.5, 49.0)}
+        'saratov': (51.2, 52.1, 45.5, 49.0), ENGELS: (51.0, 52.0, 45.7, 47.0)}
 MIN_PAIRS = 3
 router = APIRouter(prefix='/api/v1/market-map', tags=['Market map'])
 _cache = {}
@@ -122,7 +123,7 @@ class MarketData:
                     if not isinstance(value, dict):
                         continue
                     key = (str(value.get('source') or ''), str(value.get('offer_id') or ''))
-                    if key not in eligible or (value.get('city') and value['city'] != city):
+                    if key not in eligible or not matching_event(value, city):
                         continue
                     stamp = _parse_observed_at(value.get('checked_at') or value.get('last_checked_at'))
                     state = _status(value.get('is_closed'))
@@ -159,7 +160,7 @@ def _market(city):
     catalog = _catalog(city)
     history = tuple(ROOT / folder / city / filename for folder in ('processed', 'raw')
                     for filename in ('price_history.jsonl', 'actuality_state.jsonl'))
-    infra = tuple((res, ROOT / 'processed' / city / f'h3_res{res}_analytics.csv') for res in (8, 9))
+    infra = () if city == ENGELS else tuple((res, ROOT / 'processed' / city / f'h3_res{res}_analytics.csv') for res in (8, 9))
     try:
         signature = tuple(_signature(path) for path in (*history, *(path for _, path in infra)))
         with _locks[city]:
@@ -171,6 +172,16 @@ def _market(city):
             return market
     except (OSError, UnicodeError, csv.Error) as exc:
         raise HTTPException(503, 'Не удалось прочитать данные карты.') from exc
+
+
+@router.get('/city-boundary')
+def city_boundary(city: City):
+    """An official city outline is not a set of administrative districts."""
+    require_market_city(city)
+    boundary = engels_boundary() if city == ENGELS else None
+    if not boundary:
+        raise HTTPException(404, 'Проверенная граница города в WGS84 недоступна.')
+    return JSONResponse(boundary[0], headers={'Cache-Control': 'public, max-age=3600'})
 
 
 @router.get('/layers')

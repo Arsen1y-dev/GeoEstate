@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from . import district_snapshot as snapshot
 from .market_analytics import _load as _analytics
 from .market_map import Filters, filters
+from .market_city import ENGELS, require_market_city
 from .radar_readonly import _market_day
 from .valuation_catalog import City, _catalog, ROOT as DATA_ROOT, _file_signature
 
@@ -115,6 +116,9 @@ def _boundaries(city, signature):
 
 
 def boundaries(city):
+    if city == ENGELS:
+        require_market_city(city)
+        raise HTTPException(404, 'Для Энгельса нет проверенных границ административных районов.')
     try:
         return _boundaries(city, _file_signature(ROOT / f'{city}.geojson'))
     except OSError as exc:
@@ -285,6 +289,8 @@ def _projection(city):
 
 @router.get('/districts')
 def district_stats(params: Filters = Depends(filters), period: int = Query(7, ge=7, le=90)):
+    if params.city == ENGELS:
+        boundaries(params.city)  # Returns the explicit unavailable response, not Saratov districts.
     try:
         projection = _projection(params.city)
     except OSError as exc:

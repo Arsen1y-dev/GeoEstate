@@ -17,7 +17,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-City = Literal['moscow', 'spb', 'saratov']
+from .market_city import (City, ENGELS, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature, engels_boundary,
+                          engels_row, matching_event, require_market_city)
 Status = Literal['observed', 'withdrawn', 'unknown']
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 RADIUS_KM = 1.5
@@ -173,11 +174,13 @@ def _km(lat, lon, other_lat, other_lon):
 
 
 class Catalog:
-    def __init__(self, path: Path, observations: tuple[Path, ...]):
+    def __init__(self, path: Path, observations: tuple[Path, ...], city: City | None = None):
         self.by_id = {}
         self._by_address = None
         self._spatial = None
         self._index_lock = Lock()
+        strict = city == ENGELS
+        boundary = engels_boundary() if strict else None
         updates = {}
         for p in observations:
             if not p.is_file():
@@ -190,6 +193,8 @@ class Catalog:
                         continue
                     if not isinstance(row, dict):
                         continue
+                    if strict and not matching_event(row, city):
+                        continue
                     key = (str(row.get('source') or ''), str(row.get('offer_id') or ''))
                     stamp = _observation(row)
                     if key[1] and stamp:
@@ -199,7 +204,8 @@ class Catalog:
                             updates[key] = (observed, stamp, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
         with path.open(encoding='utf-8-sig', newline='') as file:
             reader = csv.reader(file)
-            projection = [(i, name) for i, name in enumerate(next(reader, ())) if name in COLUMN_NAMES]
+            fields = COLUMN_NAMES | LOCALITY_FIELDS | {'source', 'offer_id'} if strict else COLUMN_NAMES
+            projection = [(i, name) for i, name in enumerate(next(reader, ())) if name in fields]
             for values in reader:
                 row = {name: values[i] for i, name in projection if i < len(values)}
                 parsed = listing_key(row.get('url') or '')
@@ -209,10 +215,16 @@ class Catalog:
                 address = str(row.get('address') or '').strip()
                 if not address:
                     continue
-                y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
+                if strict:
+                    admitted, point = engels_row(row, boundary)
+                    if not admitted or key != (row.get('source'), row.get('offer_id')):
+                        continue
+                    y, x = point or (None, None)
+                else:
+                    y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
                 state, stamp, price = _status(row.get('is_closed')), _observation(row), _number(row.get('price'), 1, 1e11)
                 time = stamp.timestamp() if stamp else -math.inf
-                update = updates.get(key) or updates.get(('', key[1]))
+                update = updates.get(key) or (None if strict else updates.get(('', key[1])))
                 if update and update[0] > time:
                     time, stamp = update[0], update[1]
                     price = update[2] or price
@@ -294,7 +306,7 @@ class Catalog:
 
 
 _cache = {}
-_locks = {c: Lock() for c in ('moscow', 'spb', 'saratov')}
+_locks = {c: Lock() for c in (*LEGACY_CITIES, ENGELS)}
 
 
 def _file_signature(path: Path):
@@ -307,17 +319,22 @@ def _file_signature(path: Path):
 
 
 def _catalog(city: City):
+    require_market_city(city)
     data = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / 'actuality_state.jsonl' for folder in ('processed', 'raw'))
     if not data.is_file():
         raise HTTPException(503, 'Локальная выгрузка города недоступна.')
     try:
         signature = tuple(_file_signature(p) for p in (data, *logs))
+        if city == ENGELS:
+            signature += (boundary_signature(),)
         with _locks[city]:
             cached = _cache.get(city)
             if cached and cached[0] == signature:
                 return cached[1]
-            index = Catalog(data, logs)
+            index = Catalog(data, logs, city) if city == ENGELS else Catalog(data, logs)
+            if city == ENGELS and signature != (*(_file_signature(p) for p in (data, *logs)), boundary_signature()):
+                raise HTTPException(503, 'Локальная выгрузка Энгельса обновляется.')
             _cache[city] = (signature, index)
             return index
     except (OSError, UnicodeError, csv.Error) as exc:
@@ -335,7 +352,10 @@ def find_listing(city: City, url: str = Query(min_length=8, max_length=1200)):
     if not key:
         raise HTTPException(422, 'Вставьте прямую HTTPS-ссылку на объявление Яндекс Недвижимости, Авито или Циан.')
     missing = 0
-    for candidate in (city, *(c for c in ('moscow', 'spb', 'saratov') if c != city)):
+    # Legacy city import keeps its existing cross-city discovery; no request
+    # ever substitutes another city for Engels, or discovers Engels implicitly.
+    candidates = (city,) if city == ENGELS else (city, *(c for c in LEGACY_CITIES if c != city))
+    for candidate in candidates:
         try:
             snapshot = _catalog(candidate).by_id.get(key[0])
         except HTTPException as exc:

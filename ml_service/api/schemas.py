@@ -8,6 +8,8 @@ import urllib.parse
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
+from .market_city import ENGELS
+
 _OFFER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _ALLOWED_REALTY_DOMAINS = ("yandex.ru", "avito.ru", "cian.ru")
 
@@ -20,23 +22,25 @@ CITY_ALIASES: Dict[str, str] = {
     "спб": "spb",
     "saratov": "saratov",
     "саратов": "saratov",
+    ENGELS: ENGELS,
+    "энгельс": ENGELS,
 }
 
 
 def normalize_city_name(city: Optional[str]) -> str:
-    """Нормализует допустимый город (moscow, spb, saratov) или бросает ValueError."""
+    """Нормализует допустимый город или бросает ValueError."""
     if city is None or not str(city).strip():
         return "moscow"
     key = str(city).strip().lower()
     resolved = CITY_ALIASES.get(key)
     if resolved is None:
-        raise ValueError(f"Неизвестный город '{city}'. Допустимые значения: moscow, spb, saratov")
+        raise ValueError(f"Неизвестный город '{city}'. Допустимые значения: moscow, spb, saratov, engels")
     return resolved
 
 
 class ApartmentFeatureInput(BaseModel):
     """Входные характеристики квартиры для мультимодальной оценки стоимости."""
-    city: Optional[str] = Field("moscow", description="Целевой город: moscow, spb, saratov")
+    city: Optional[str] = Field("moscow", description="Целевой город: moscow, spb, saratov, engels")
 
     @field_validator("city")
     @classmethod
@@ -206,7 +210,7 @@ class AnomaliesResponse(BaseModel):
 class CheckActualityRequest(BaseModel):
     """Запрос на живую проверку актуальности объявления из интерфейса дашборда."""
     offer_id: str
-    city: str = Field("moscow", description="Целевой город: moscow, spb, saratov")
+    city: str = Field("moscow", description="Целевой город: moscow, spb, saratov, engels")
     url: Optional[str] = None
     source: Optional[str] = None
 
@@ -309,3 +313,17 @@ class ModelInfoResponse(BaseModel):
     slice_error_analysis: Optional[Dict[str, Any]] = None
     top_features: Optional[List[Dict[str, Any]]] = None
     cities: Optional[Dict[str, Any]] = None
+
+
+
+class MarketOnlyModelInfoResponse(BaseModel):
+    """Capability for a city without a verified forecasting model."""
+    city: Literal['engels'] = ENGELS
+    city_display_name: str = 'Энгельс'
+    trained_city: None = None
+    model_type: None = None
+    forecast_supported: Literal[False] = False
+    market_supported: bool = False
+    map_supported: bool = False
+    districts_supported: Literal[False] = False
+    metrics: Dict[str, Any] = Field(default_factory=dict)

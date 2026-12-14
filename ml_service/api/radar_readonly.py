@@ -16,13 +16,15 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from .market_map import BBOX, _signature
-from .valuation_catalog import City, _date, _number, _status, _timestamp, listing_key
+from .market_city import (City, ENGELS, LOCALITY_FIELDS, engels_boundary, engels_row, matching_event,
+                          require_market_city, require_model_city)
+from .valuation_catalog import _catalog, _date, _number, _status, _timestamp, listing_key
 
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 FORECASTS = Path(__file__).resolve().parents[1] / 'models'
 SOURCES = {'avito', 'cian', 'yandex'}
 OFFER_NUMBER = re.compile(r'\d{1,32}')
-ZONES = {city: ZoneInfo('Europe/Saratov' if city == 'saratov' else 'Europe/Moscow') for city in BBOX}
+ZONES = {city: ZoneInfo('Europe/Saratov' if city in {'saratov', ENGELS} else 'Europe/Moscow') for city in BBOX}
 MONTHS = {name: n for n, name in enumerate('января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(), 1)}
 router = APIRouter(prefix='/api/v1/offer-radar', tags=['Offer radar'])
 _cache = {}
@@ -277,6 +279,7 @@ def _data(city):
 
 @router.get('')
 def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)):
+    require_model_city(city)  # Forecast-backed shortlist cannot serve unscored city listings.
     data = _data(city)
     items = sorted((item for item in data.items.values() if item['undervalued_pct'] >= min_undervalued_pct),
                    key=lambda row: (-row['undervalued_pct'], row['source'], row['offer_id']))
@@ -292,7 +295,14 @@ def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)
 _saved_cache = {city: {} for city in BBOX}
 
 
-def _saved_catalog(city, keys):
+def _saved_catalog(city, keys, *, include_history=False):
+    strict = city == ENGELS
+    require_market_city(city)
+    catalog = _catalog(city) if strict else None
+    if strict:
+        keys = [key for key in keys if key in catalog.by_id]
+        if not keys:
+            return []
     listings = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
                  for filename in ('price_history.jsonl','actuality_state.jsonl'))
@@ -302,7 +312,7 @@ def _saved_catalog(city, keys):
             raise HTTPException(503, 'Локальные наблюдения города недоступны.')
         with _locks[city]:
             cache = _saved_cache[city]
-            token = signature, frozenset(keys)
+            token = (signature, frozenset(keys), catalog, include_history) if strict else (signature, frozenset(keys))
             if token in cache:
                 return cache[token]
             selected = set(keys)
@@ -315,8 +325,15 @@ def _saved_catalog(city, keys):
                     _observe(timelines[key], conflicts[key], stamp, price, state)
 
             if signature[0] is not None:
-                for row in _rows(listings, CATALOG_FIELDS, selected):
+                boundary = engels_boundary() if strict else None
+                fields = CATALOG_FIELDS | LOCALITY_FIELDS if strict else CATALOG_FIELDS
+                for row in _rows(listings, fields, selected):
                     key = _identity(row)
+                    if strict:
+                        admitted, _ = engels_row(row, boundary)
+                        parsed = listing_key(row.get('url') or '')
+                        if not admitted or not parsed or parsed[0] != key:
+                            continue
                     captured = _date(row.get('parsed_at'))
                     collected = captured or _date(row.get('first_seen_at'))
                     last = _date(row.get('last_checked_at'))
@@ -327,7 +344,7 @@ def _saved_catalog(city, keys):
             for log in logs:
                 for row in _events(log):
                     key = _identity(row)
-                    if key not in selected or (row.get('city') and row['city'] != city):
+                    if key not in selected or not matching_event(row, city):
                         continue
                     stamp = _date(row.get('last_checked_at') or row.get('checked_at'))
                     state = _status(row.get('is_closed'))
@@ -343,8 +360,11 @@ def _saved_catalog(city, keys):
                 state_at, (_, state) = events[0] if events else (None, (None, 'unknown'))
                 if state == 'unknown' or _timestamp(uncertain.get(key)) > _timestamp(state_at):
                     state_at, state = None, 'unknown'
-                items.append({'offer_id': key[1], 'source': key[0], 'latest_price': price, 'price_observed_at': last_price_at,
-                              'last_recheck_at': checked.get(key), 'status': state, 'status_observed_at': state_at})
+                item = {'offer_id': key[1], 'source': key[0], 'latest_price': price, 'price_observed_at': last_price_at,
+                        'last_recheck_at': checked.get(key), 'status': state, 'status_observed_at': state_at}
+                if strict and include_history:
+                    item['history'] = _history(city, timelines.get(key, {}))
+                items.append(item)
             if len(cache) >= 12:
                 cache.clear()
             cache[token] = items
@@ -363,10 +383,24 @@ def saved_observations(city: City, offers: list[str] = Query(max_length=50)):
     return {'city': city, 'items': _saved_catalog(city, keys)}
 
 
+def engels_offer_history(offer_id, source=None):
+    require_market_city(ENGELS)
+    catalog = _catalog(ENGELS)
+    keys = [(s, offer_id) for s in ((source,) if source else sorted(SOURCES)) if (s, offer_id) in catalog.by_id]
+    if not keys:
+        raise HTTPException(404, 'Объявление отсутствует в проверенных наблюдениях Энгельса.')
+    if len(keys) > 1:
+        raise HTTPException(409, 'Номер есть на нескольких площадках. Укажите источник объявления.')
+    rows = _saved_catalog(ENGELS, keys, include_history=True)
+    return {'city': ENGELS, 'offer_id': offer_id, 'source': keys[0][0], 'history': rows[0]['history'] if rows else []}
+
+
 @router.get('/{source}/{offer_id}')
 def radar_history(source: Literal['avito','cian','yandex'], offer_id: str, city: City):
     if not OFFER_NUMBER.fullmatch(offer_id):
         raise HTTPException(422, 'Некорректный номер объявления.')
+    if city == ENGELS:
+        return engels_offer_history(offer_id, source)
     data = _data(city)
     if (source, offer_id) not in data.items:
         raise HTTPException(404, 'Объявление отсутствует в сохранённой выборке радара.')

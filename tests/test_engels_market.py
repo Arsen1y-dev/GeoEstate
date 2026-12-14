@@ -1,0 +1,215 @@
+"""Engels admission, capability and API isolation; no live collection or model assets."""
+
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import h3
+from fastapi.testclient import TestClient
+
+from ml_service.api import main, market_analytics, market_city, market_map, radar_readonly, research_evidence, valuation_catalog
+from ml_service.api.schemas import ModelInfoResponse
+
+DAY = '2024-06-07T20:30:00Z'  # 8 June in Engels (+04), still 7 June Moscow (+03).
+EARLIER = '2024-06-07T19:00:00Z'  # 7 June locally.
+COLUMNS = ('city', 'source', 'offer_id', 'address', 'url', 'price', 'area_total', 'rooms', 'latitude', 'longitude',
+           'is_closed', 'parsed_at', 'building_year', 'floors_total', 'locality', 'locality_evidence', 'coordinate_evidence')
+
+
+def listing(number, city='engels', **values):
+    return {'city': city, 'source': 'yandex', 'offer_id': number, 'address': f'Тестовая улица, {number}',
+            'url': f'https://realty.yandex.ru/offer/{number}/', 'price': 3_000_000, 'area_total': 40, 'rooms': 2,
+            'latitude': 51.49, 'longitude': 46.14, 'is_closed': 0, 'parsed_at': EARLIER,
+            'building_year': 2001, 'floors_total': 9, **values}
+
+
+def event(number, price, **fields):
+    return {'offer_id': str(number), 'source': 'yandex', 'city': 'engels', 'price': price, 'is_closed': False,
+            'checked_at': DAY, **fields}
+
+
+class EngelsMarketContract(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.boundary = self.root / 'verified-wgs84-synthetic-test-only.geojson'
+        for module in (valuation_catalog, market_map, market_analytics, radar_readonly):
+            self.use(patch.object(module, 'ROOT', self.root))
+            self.use(patch.object(module, '_cache', {}))
+        self.use(patch.object(market_city, 'ENGELS_BOUNDARY', self.boundary))
+        self.use(patch.object(radar_readonly, 'FORECASTS', self.root / 'models'))
+        self.use(patch.object(radar_readonly, '_saved_cache', {c: {} for c in market_map.BBOX}))
+        self.use(patch.object(research_evidence, 'ARTIFACTS', self.root / 'models'))
+        self.use(patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS': '1', 'GEOESTATE_ANALYTICS_CACHE_DIR': ''}))
+        self.client = TestClient(main.app)  # Do not run lifespan or load any models.
+        self.addCleanup(self.client.close)
+        self.write_rows('saratov', [listing(10, 'saratov', price=8_000_000), listing(99, 'saratov', price=9_000_000)])
+        self.data = [
+            listing(10, locality='Энгельс', locality_evidence='gar_settlement', coordinate_evidence='gar_address_point'),
+            listing(11, address='Энгельс, Тестовая улица, 11'),  # Free text and regional point are not proof.
+            listing(12, 'saratov', locality='Энгельс', locality_evidence='gar_settlement'),
+            listing(13, locality='г. Энгельс', locality_evidence='marketplace_structured_settlement'),  # No map point.
+            listing(14, locality='Энгельсский район', locality_evidence='gar_settlement'),
+            listing(15, locality='Энгельс', locality_evidence='gar_settlement', url='https://realty.yandex.ru/offer/115/'),
+        ]
+
+    def use(self, context):
+        result = context.start()
+        self.addCleanup(context.stop)
+        return result
+
+    def write_rows(self, city, rows):
+        path = self.root / 'processed' / city / 'enriched_listings.csv'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('w', newline='', encoding='utf-8') as file:
+            csv_out = csv.DictWriter(file, fieldnames=COLUMNS)
+            csv_out.writeheader()
+            csv_out.writerows(rows)
+
+    def write_events(self, rows):
+        path = self.root / 'raw' / 'engels' / 'actuality_state.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join(json.dumps(row)+'\n' for row in rows), encoding='utf-8')
+
+    def request(self, path, status=200, **query):
+        response = self.client.get('/api/v1/' + path, params={'city': 'engels', **query})
+        self.assertEqual(response.status_code, status, response.text)
+        return response.json()
+
+    def legacy_info(self):
+        engine = self.use(patch.object(main, 'inference_engine')).get_model_info
+        result = ModelInfoResponse(model_type='CatBoost', trained_city='saratov', n_train_samples=42,
+            validation_strategy='Fixture', metrics={'fixture': 1}, features_count=2, h3_resolutions=[7, 8, 9],
+            cities={city: {'trained_city': city} for city in market_city.LEGACY_CITIES})
+        engine.return_value = result
+        return result
+
+    def test_feature_default_does_not_read_or_expose_engels_even_if_data_exist(self):
+        self.write_rows('engels', self.data)
+        legacy = self.legacy_info()
+        with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS': '0'}):
+            info = self.request('model-info')
+            self.assertEqual(info['city'], 'engels')
+            self.assertEqual((info['forecast_supported'], info['market_supported'], info['trained_city']), (False, False, None))
+            self.assertEqual(self.client.get('/api/v1/model-info').json(), legacy.model_dump())
+            self.request('market-map/layers', 503)
+            self.request('market-analytics', 503)
+            self.request('offer-radar/observations', 503, offers='yandex:10')
+
+    def test_activation_requires_admitted_dated_city_data_and_still_has_no_model(self):
+        legacy = self.legacy_info()
+        self.assertEqual(self.client.get('/api/v1/model-info').json(), legacy.model_dump())
+        self.write_rows('engels', [self.data[1]])
+        self.assertFalse(self.request('model-info')['market_supported'])
+        self.assertEqual(self.client.get('/api/v1/model-info').json(), legacy.model_dump())
+        self.write_rows('engels', self.data)
+        public = self.client.get('/api/v1/model-info').json()
+        expected = {**legacy.model_dump(), 'cities': {**legacy.cities, 'engels': self.request('model-info')}}
+        self.assertEqual(public, expected)
+        self.assertTrue(public['cities']['engels']['market_supported'])
+        self.assertTrue(public['cities']['engels']['map_supported'])
+        self.assertFalse(public['cities']['engels']['forecast_supported'])
+        self.assertEqual(self.request('model-info', city='saratov'), legacy.model_dump())
+        self.assertNotIn('engels', legacy.cities)  # Never mutates the engine metadata.
+
+    def test_predict_explain_shortlist_and_live_check_reject_before_engine(self):
+        with patch.object(main, 'get_engine', side_effect=AssertionError('Do not call an engine')), \
+                patch.object(radar_readonly, '_data', side_effect=AssertionError('Do not read forecast exports')):
+            for endpoint in ('predict', 'explain'):
+                for city in ('engels', ' Энгельс '):
+                    ans = self.client.post('/api/v1/'+endpoint, json={'city': city})
+                    self.assertEqual(ans.status_code, 503)
+                    self.assertIn('нет проверенной модели', ans.json()['detail'])
+                self.assertEqual(self.client.post('/api/v1/'+endpoint, json={'city': 'unknown'}).status_code, 422)
+            self.request('anomalies', 503)
+            self.request('offer-radar', 503)
+            res = self.client.post('/api/v1/check-actuality', json={'city': 'engels', 'offer_id': '10'})
+            self.assertEqual(res.status_code, 503)
+            self.assertIn('не включена', res.json()['detail'])
+
+    def test_no_catalog_or_admin_district_substitution_and_scoped_map(self):
+        self.request('valuation-catalog/listing', 503, url=self.data[0]['url'])
+        self.write_rows('engels', self.data)
+        self.assertEqual(self.request('valuation-catalog/listing', url=self.data[0]['url'])['price'], 3_000_000)
+        self.assertIsNone(self.request('valuation-catalog/listing', url=self.data[3]['url'])['latitude'])
+        for number in (11, 12, 14, 15, 99, 115):
+            self.request('valuation-catalog/listing', 404, url=f'https://realty.yandex.ru/offer/{number}/')
+        self.assertEqual(self.request('valuation-catalog/building', address='Тестовая улица, 10')['building_year'], 2001)
+        self.assertEqual(self.request('valuation-catalog/building', address='Энгельс, Тестовая улица, 11'), {})
+        for path in ('market-map/district-boundaries', 'market-map/districts', 'market-map/city-boundary'):
+            self.request(path, 404)
+        cell = h3.latlng_to_cell(51.49, 46.14, 8)
+        shapes = self.request('market-map/layers')
+        self.assertEqual((shapes['city'], shapes['listings_count'], shapes['total_hexagons']), ('engels', 1, 1))
+        self.assertEqual(shapes['features'][0]['id'], cell)
+        self.assertIsNone(shapes['features'][0]['properties']['change_pct'])
+        self.assertEqual(self.request('h3-layers')['city'], 'engels')
+        self.request('h3-layers', 422, resolution=7)
+        self.assertEqual([x['offer_id'] for x in self.request(f'market-map/areas/{cell}')['items']], ['10'])
+        self.assertEqual([x['offer_id'] for x in self.request('valuation-catalog/nearby', latitude=51.49,
+                         longitude=46.14, rooms=2, area=40)['items']], ['10'])
+        self.assertEqual(self.request('valuation-catalog/listing', city='saratov', url=self.data[0]['url'])['price'], 8_000_000)
+
+    def test_history_does_not_copy_other_city_unknown_city_or_unverified_keys(self):
+        self.write_rows('engels', self.data)
+        self.write_events([event(10, 2_500_000), event(10, 1_000_000, city='saratov', checked_at='2024-06-10T00:00:00Z'),
+            event(10, 1_100_000, city='', checked_at='2024-06-11T00:00:00Z'),
+            event(11, 100_000), event(99, 100_000), event(27, 100_000)])
+        items = self.request('offer-radar/observations', offers=['yandex:10', 'yandex:11', 'yandex:99', 'yandex:27'])['items']
+        self.assertEqual([(i['offer_id'],i['latest_price']) for i in items], [('10', 2_500_000)])
+        history = self.request('offer-radar/yandex/10')['history']
+        self.assertEqual([(i['day'], i['price']) for i in history], [('2024-06-07', 3_000_000), ('2024-06-08', 2_500_000)])
+        self.assertEqual([i['price'] for i in self.request('price-history/10')['history']], [3_000_000, 2_500_000])
+        self.request('offer-radar/yandex/99', 404)
+        self.request('price-history/99', 404)
+        self.request('price-history/10', 422, source='invalid')
+        self.write_rows('engels', self.data + [listing(10, source='avito', url='https://www.avito.ru/engels/kvartiry/flat_10',
+                        locality='Энгельс', locality_evidence='gar_settlement')])
+        self.request('price-history/10', 409)
+        self.assertEqual(len(self.request('price-history/10', source='avito')['history']), 1)
+
+    def test_analytics_does_not_load_or_move_legacy_window(self):
+        before = self.request('market-analytics', city='saratov')
+        self.write_rows('engels', self.data)
+        self.write_events([event(10, 2_500_000), event(10, 1_000_000, city='saratov', checked_at='2024-06-20T00:00:00Z')])
+        selected = self.request('market-analytics')
+        self.assertEqual([c['city'] for c in selected['cities']], ['engels'])
+        self.assertEqual(selected['end'], '2024-06-08')
+        self.assertEqual(selected['cities'][0]['unique_offers'], 2)
+        self.assertEqual(selected['selected']['distribution_count'], 2)
+        self.assertEqual(len(selected['selected']['zones']), 1)  # The city-only row contributes, without a fake point.
+        self.assertEqual(self.request('market-analytics', city='saratov'), before)
+        self.assertEqual([c['city'] for c in before['cities']], list(market_city.LEGACY_CITIES))
+        self.assertEqual([c['city'] for c in self.client.get('/api/v1/research-evidence').json()['cities']], list(market_city.LEGACY_CITIES))
+        evidence, = self.request('research-evidence')['cities']
+        self.assertEqual((evidence['city'], evidence['available'], evidence['methods']), ('engels', False, []))
+
+    def test_city_outline_needs_provenance_and_does_not_activate_districts(self):
+        # Geometry below is synthetic and injected only in this test, never a shipped city border.
+        self.write_rows('engels', [listing(11), listing(12, longitude=46.10), listing(13,'saratov')])
+        ring = [[46.13, 51.48], [46.16, 51.48], [46.16, 51.51], [46.13, 51.51], [46.13, 51.48]]
+        payload = {'type':'FeatureCollection', 'city':'engels', 'scope':'city_proper', 'provenance':{'verification':'approximate'},
+                   'features':[{'type':'Feature','geometry':{'type':'Polygon','coordinates':[ring]}}]}
+        self.boundary.write_text(json.dumps(payload))
+        self.request('market-map/city-boundary', 404)
+        self.request('valuation-catalog/listing', 404, url='https://realty.yandex.ru/offer/11/')
+        payload['provenance']['verification'] = 'official_wgs84_verified'
+        self.boundary.write_text(json.dumps(payload))
+        self.assertEqual(self.request('market-map/city-boundary'), payload)
+        self.assertEqual(self.request('valuation-catalog/listing', url='https://realty.yandex.ru/offer/11/')['longitude'], 46.14)
+        for id in (12, 13):
+            self.request('valuation-catalog/listing', 404, url=f'https://realty.yandex.ru/offer/{id}/')
+        self.request('market-map/districts', 404)
+        self.boundary.unlink()
+        self.request('valuation-catalog/listing', 404, url='https://realty.yandex.ru/offer/11/')
+
+    def test_analytics_with_only_rejected_rows_reports_unavailable(self):
+        self.write_rows('engels', self.data[1:3])
+        response = self.request('market-analytics')
+        self.assertFalse(response['cities'][0]['available'])
+        self.assertIsNone(response['end'])
+        self.assertIsNone(response['selected'])

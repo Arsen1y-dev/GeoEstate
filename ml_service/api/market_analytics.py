@@ -20,7 +20,9 @@ from fastapi import APIRouter, HTTPException, Query
 from . import analytics_snapshot
 from .market_map import BBOX, _signature
 from .radar_readonly import _events, _identity, _market_day, _rows
-from .valuation_catalog import City, _number, _parse_observed_at, _status
+from .market_city import (City, ENGELS, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature, engels_boundary,
+                          engels_row, matching_event, require_market_city)
+from .valuation_catalog import _number, _parse_observed_at, _status, listing_key
 
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 router = APIRouter(prefix='/api/v1/market-analytics', tags=['Market analytics'])
@@ -67,12 +69,21 @@ class MarketAnalytics:
     def __init__(self, city: City, collection: Path, logs: tuple[Path, ...]):
         self.city, self.offers = city, {}
         ymin, ymax, xmin, xmax = BBOX[city]
-        for row in _rows(collection, FIELDS):
+        strict = city == ENGELS
+        boundary = engels_boundary() if strict else None
+        for row in _rows(collection, FIELDS | LOCALITY_FIELDS | {'url'} if strict else FIELDS):
             key = _identity(row)
             area = _number(row.get('area_total'), 10, 500)
             if not key or area is None or str(row.get('is_share') or '').strip().lower() in {'true','yes','1','1.0','да'}:
                 continue
-            y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
+            if strict:
+                admitted, point = engels_row(row, boundary)
+                parsed = listing_key(row.get('url') or '')
+                if not admitted or not parsed or parsed[0] != key:
+                    continue
+                y, x = point or (None, None)
+            else:
+                y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
             if y is not None and x is not None and not (ymin <= y <= ymax and xmin <= x <= xmax):
                 continue
             cell = h3.latlng_to_cell(y, x, 8) if y is not None and x is not None else None
@@ -100,7 +111,7 @@ class MarketAnalytics:
 
     def _observe_log(self, row, copied=None):
         key = _identity(row)
-        if key not in self.offers or (row.get('city') and row['city'] != self.city):
+        if key not in self.offers or not matching_event(row, self.city):
             return
         stamp = _canonical(row.get('last_checked_at') or row.get('checked_at'))
         state = _status(row.get('is_closed'))
@@ -349,24 +360,30 @@ def _store_snapshot(f, value, paths, signatures, checkpoints):
 
 
 def _load(city):
+    require_market_city(city)
     collection = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
                  for filename in ('price_history.jsonl','actuality_state.jsonl'))
     paths = (collection, *logs)
+    def source_signature():
+        sig = tuple(_signature(path) for path in paths)
+        return sig + (boundary_signature(),) if city == ENGELS else sig
     with _locks[city]:
         for _attempt in range(2):
             try:
-                signature = tuple(_signature(path) for path in paths)
+                signature = source_signature()
                 if signature[0] is None:
                     return None
                 previous = _cache.get(city)
                 if previous and previous[0] == signature:
                     return previous[1]
                 try:
-                    snapshot = analytics_snapshot.cache_file(city, ROOT)
+                    # No persistent cache for the experimental city: its
+                    # boundary/admission rule is an extra source of truth.
+                    snapshot = None if city == ENGELS else analytics_snapshot.cache_file(city, ROOT)
                 except (OSError, RuntimeError, ValueError):
                     snapshot = None
-                updated = _advance(previous, logs, signature) if previous else None
+                updated = _advance(previous, logs, signature) if previous and city != ENGELS else None
                 if not updated and not previous and snapshot:
                     updated = _restore_snapshot(snapshot, city, paths, signature)
                 if updated:
@@ -374,11 +391,11 @@ def _load(city):
                 else:
                     value = MarketAnalytics(city, collection, logs)
                     checkpoints = tuple(_checkpoint(p, sig) for p, sig in zip(logs, signature[1:]))
-                if signature != tuple(_signature(path) for path in paths):
+                if signature != source_signature():
                     continue  # Do not publish a prefix or CSV from a different epoch.
                 if not updated and snapshot:
                     _store_snapshot(snapshot, value, paths, signature, checkpoints)
-                    if signature != tuple(_signature(path) for path in paths):
+                    if signature != source_signature():
                         continue
                 _cache[city] = (signature, value, checkpoints)
                 return value
@@ -391,7 +408,9 @@ def _load(city):
 
 @router.get('')
 def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
-    indexes = {key: _load(key) for key in BBOX}
+    # Preserve the three-city comparison and its period exactly; Engels gets
+    # only its own dated observations, never a Saratov window or surrogate.
+    indexes = {key: _load(key) for key in ((ENGELS,) if city == ENGELS else LEGACY_CITIES)}
     if not any(indexes.values()):
         raise HTTPException(503, 'Локальные выгрузки недоступны.')
     end = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
@@ -404,7 +423,7 @@ def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
             if key == city:
                 details = section
         else:
-            cities.append({'city': key, 'available': index is not None, 'first_day': None, 'last_day': None,
+            cities.append({'city': key, 'available': index is not None and (key != ENGELS or bool(index.offers)), 'first_day': None, 'last_day': None,
                            'observed_days': 0, 'unique_offers': 0, 'price_observations': 0, 'median_ppm2': None,
                            'latest_offer_count': 0, 'appeared': None, 'withdrawn': None, 'paired_count': 0,
                            'decreased_count': 0, 'decrease_pct': None, 'median_decrease_pct': None, 'series': []})

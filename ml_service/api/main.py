@@ -14,11 +14,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from ml_service.api.inference import RealEstateInferenceEngine
-from ml_service.api.valuation_catalog import router as valuation_catalog_router
-from ml_service.api.market_map import router as market_map_router
+from ml_service.api.inference import ModelCityUnavailable, RealEstateInferenceEngine
+from ml_service.api.market_city import ENGELS, engels_enabled, require_market_city, require_model_city
+from ml_service.api.valuation_catalog import _catalog, router as valuation_catalog_router
+from ml_service.api.market_map import Filters, map_layers, router as market_map_router
 from ml_service.api.market_districts import router as market_districts_router
-from ml_service.api.radar_readonly import router as radar_readonly_router
+from ml_service.api.radar_readonly import OFFER_NUMBER, SOURCES, engels_offer_history, router as radar_readonly_router
 from ml_service.api.market_analytics import router as market_analytics_router
 from ml_service.api.research_evidence import router as research_evidence_router
 from ml_service.api.schemas import (
@@ -28,6 +29,7 @@ from ml_service.api.schemas import (
     CheckActualityResponse,
     ExplanationResponse,
     H3LayerGeoJSONResponse,
+    MarketOnlyModelInfoResponse,
     ModelInfoResponse,
     PredictionResponse,
     PriceHistoryResponse,
@@ -121,9 +123,12 @@ async def health_check():
 @app.post("/api/v1/predict", response_model=PredictionResponse, tags=["ML Inference"])
 async def predict_price(apartment: ApartmentFeatureInput):
     """Предиктивная оценка рыночной стоимости квартиры реальной моделью города."""
+    require_model_city(apartment.city)
     engine = get_engine()
     try:
         return engine.predict(apartment)
+    except ModelCityUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -134,9 +139,12 @@ async def predict_price(apartment: ApartmentFeatureInput):
 @app.post("/api/v1/explain", response_model=ExplanationResponse, tags=["XAI Explainability"])
 async def explain_price(apartment: ApartmentFeatureInput):
     """Декомпозиция факторов ценообразования через алгоритм TreeSHAP."""
+    require_model_city(apartment.city)
     engine = get_engine()
     try:
         return engine.explain(apartment)
+    except ModelCityUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -148,13 +156,14 @@ async def explain_price(apartment: ApartmentFeatureInput):
 async def get_investment_anomalies(
     limit: int = Query(50, ge=1, le=500, description="Количество возвращаемых предложений"),
     min_undervalued_pct: float = Query(15.0, ge=5.0, le=90.0, description="Минимальный процент недооценки"),
-    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov, engels"),
     include_closed: bool = Query(True, description="Включать архивные/проданные объекты (is_closed=true)"),
     only_closed: bool = Query(False, description="Возвращать только архивные/проданные объекты (is_closed=true)"),
 ):
     """Поиск недооцененных инвестиционных предложений (с поддержкой архивных сделок и истории цен)."""
-    engine = get_engine()
     city_key = _validate_city_or_422(city)
+    require_model_city(city_key)
+    engine = get_engine()
     return engine.get_anomalies(
         limit=limit,
         min_undervalued_pct=min_undervalued_pct,
@@ -167,6 +176,8 @@ async def get_investment_anomalies(
 @app.post("/api/v1/check-actuality", response_model=CheckActualityResponse, tags=["Lifecycle & Actuality"])
 async def check_offer_actuality(payload: CheckActualityRequest):
     """Живая проверка актуальности объявления (статус, смена цены, запись в price_history)."""
+    if payload.city == ENGELS:
+        raise HTTPException(503, "Живая перепроверка объявлений Энгельса пока не включена.")
     engine = get_engine()
     try:
         return engine.check_actuality(
@@ -185,11 +196,16 @@ async def check_offer_actuality(payload: CheckActualityRequest):
 @app.get("/api/v1/price-history/{offer_id}", response_model=PriceHistoryResponse, tags=["Lifecycle & Actuality"])
 async def get_offer_price_history(
     offer_id: str,
-    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov, engels"),
+    source: str | None = None,
 ):
     """Возвращает хронологическую историю цен объявления."""
-    engine = get_engine()
     city_key = _validate_city_or_422(city)
+    if city_key == ENGELS:
+        if not OFFER_NUMBER.fullmatch(offer_id) or source is not None and source not in SOURCES:
+            raise HTTPException(422, "Некорректный номер или источник объявления.")
+        return engels_offer_history(offer_id, source)
+    engine = get_engine()
     return engine.get_price_history(offer_id=offer_id, city=city_key)
 
 
@@ -197,12 +213,18 @@ async def get_offer_price_history(
 async def get_h3_layers(
     resolution: int = Query(8, ge=7, le=9, description="Разрешение H3 сетки (7, 8 или 9)"),
     min_listings: int = Query(1, ge=1, le=50, description="Минимум объявлений в гексагоне"),
-    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov"),
+    city: str = Query("moscow", description="Целевой город: moscow, spb, saratov, engels"),
     slice: Literal["all", "active", "closed"] = Query("all", description="Срез данных: all, active, closed"),
 ):
     """GeoJSON слой гексагонального покрытия Uber H3 с ликвидностью и срезами рынка."""
-    engine = get_engine()
     city_key = _validate_city_or_422(city)
+    if city_key == ENGELS:
+        require_market_city(city_key)
+        if resolution not in (8, 9):
+            raise HTTPException(422, "В Энгельсе доступны масштабы H3 8 и 9.")
+        data = map_layers(Filters(ENGELS, resolution, slice), min_listings=min_listings, period=7)
+        return H3LayerGeoJSONResponse.model_validate_json(data.body)
+    engine = get_engine()
     return engine.get_h3_layers(
         resolution=resolution,
         min_listings=min_listings,
@@ -211,14 +233,36 @@ async def get_h3_layers(
     )
 
 
-@app.get("/api/v1/model-info", response_model=ModelInfoResponse, tags=["Metadata"])
+def _engels_model_info():
+    rows = ()
+    if engels_enabled():
+        try:
+            rows = tuple(row for row in _catalog(ENGELS).by_id.values()
+                         if row.status == 'observed' and row.observed_at and row.price and row.area_total and not row.is_share)
+        except HTTPException as error:
+            if error.status_code != 503:
+                raise
+    return MarketOnlyModelInfoResponse(
+        market_supported=bool(rows),
+        map_supported=any(row.latitude is not None and row.longitude is not None for row in rows),
+    )
+
+
+@app.get("/api/v1/model-info", response_model=ModelInfoResponse | MarketOnlyModelInfoResponse, tags=["Metadata"])
 async def get_model_info(
-    city: Optional[str] = Query(None, description="Целевой город: moscow, spb, saratov"),
+    city: Optional[str] = Query(None, description="Целевой город: moscow, spb, saratov, engels"),
 ):
     """Метаинформация об обученных моделях по 3 городам, метриках Spatial CV и LightGBM сравнении."""
-    engine = get_engine()
     city_key = _validate_city_or_422(city) if city is not None else None
-    return engine.get_model_info(city=city_key)
+    if city_key == ENGELS:
+        return _engels_model_info()
+    engine = get_engine()
+    info = engine.get_model_info(city=city_key)
+    if city_key is None and engels_enabled():
+        capability = _engels_model_info()
+        if capability.market_supported:
+            info = info.model_copy(update={'cities': {**(info.cities or {}), ENGELS: capability.model_dump()}})
+    return info
 
 
 @app.post("/api/v1/reload", tags=["Health"])
