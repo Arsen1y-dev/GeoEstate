@@ -66,6 +66,8 @@ jobs:
           tests.test_radar_readonly
           tests.test_valuation_catalog
           tests.test_dashboard_anomalies
+      - name: Airflow data-quality and reporting fixtures
+        run: python -m unittest -v tests.test_airflow_data_quality tests.test_airflow_ops_summary
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
