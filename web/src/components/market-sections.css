@@ -194,6 +194,12 @@
 .market-city-summaries.market-city-single { grid-template-columns: minmax(0, 1fr); }
 
 .engels-overview { --frame: 46rem; }
+.engels-city-cover { display: grid; gap: .35rem; margin: 0; min-width: 0; }
+.engels-city-cover img { display: block; width: 100%; height: auto; aspect-ratio: 2.8; object-fit: cover; object-position: center 54%; border-radius: .875rem; }
+.engels-city-cover a { color: inherit; text-decoration: underline; text-underline-offset: .15em; }
+@media (max-width: 540px) {
+  .engels-city-cover img { aspect-ratio: 2.5; }
+}
 .engels-rooms { width: 100%; margin-block: .75rem; font-size: .88rem; font-variant-numeric: tabular-nums; }
 .engels-rooms th, .engels-rooms td { border-bottom: 1px solid var(--line); padding-block: .52rem; text-align: right; }
 .engels-rooms th:first-child { text-align: left; }

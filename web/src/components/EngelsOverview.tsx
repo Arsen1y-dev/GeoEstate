@@ -28,6 +28,10 @@ export function EngelsOverview({ tab, hasArchive }: { tab: Exclude<TabId, 'map'>
         {note && <p>{note}</p>}
       </div>
     </header>
+    {tab === 'calculator' && <figure className="engels-city-cover">
+      <img src="/residence-engels.webp" width={1200} height={900} alt="Городской пляж Энгельса и жилые дома на берегу Волги" />
+      <figcaption className="market-note">Фото: <a href="https://commons.wikimedia.org/wiki/File:Энгельс_Пляж_и_жилые_дома_2026-09-27.jpg">ИринаЯ</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Уменьшено и кадрировано.</figcaption>
+    </figure>}
     {hasArchive ? <section className="market-section" aria-labelledby="engels-history">
       <h2 id="engels-history">{groups ? 'Цены из архива по комнатности' : 'Архив цен'}</h2>
       {summary?.first_day && summary.last_day && <p className="market-note flex flex-wrap gap-x-3">
