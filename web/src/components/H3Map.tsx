@@ -38,6 +38,7 @@ interface H3MapProps {
   selectedCity: string;
   visible: boolean;
   marketLayerAvailable?: boolean;
+  onOpenArchive?: () => void;
   initialPoint?: [number, number];
   initialListing?: MarketListingTarget;
   initialListingOrigin?: 'anomalies' | 'favorites';
@@ -52,7 +53,7 @@ interface H3MapProps {
 type LayerState = { data?: MarketMapResult; status: 'loading' | 'ready' | 'error' };
 type Pointer = { point: [number, number]; label: string; listing?: MarketListingTarget; landmark?: string; preserveControls?: boolean };
 
-export function H3Map({ selectedCity, visible, marketLayerAvailable = true, initialPoint, initialListing, initialListingOrigin, initialLabel, onEvaluateHexagon, onReturnToOffer, onEvaluateListing, onDismissTarget, targetUnavailable }: H3MapProps) {
+export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOpenArchive, initialPoint, initialListing, initialListingOrigin, initialLabel, onEvaluateHexagon, onReturnToOffer, onEvaluateListing, onDismissTarget, targetUnavailable }: H3MapProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapShell = useRef<HTMLElement>(null);
   const previousCity = useRef(selectedCity);
@@ -600,7 +601,11 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, init
             : districts.status === 'loading' ? <p>Загружаем наблюдения по районам…</p>
             : <><p><strong>{formatNum(districts.report?.listings_count)}</strong> объявл. · {districts.features.length} районов</p>
               <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p></>
-            : !marketLayerAvailable ? <p>Слой рынка Энгельса пока недоступен.</p>
+            : !marketLayerAvailable ? <>
+                <p>Слой рынка Энгельса пока недоступен.</p>
+                <p className="market-muted">Для карты нужны проверенные координаты. Записанные цены доступны в аналитике.</p>
+                {onOpenArchive && <button type="button" className="link-action" onClick={onOpenArchive}>Открыть архив цен</button>}
+              </>
             : layer.status === 'loading' ? <p>Загружаем данные карты…</p> : layer.status === 'error' ? <p role="alert">Не удалось загрузить данные карты.</p>
             : data?.features.length ? <><p><strong>{formatNum(data.listings_count)}</strong> объявл. · {formatNum(data.features.length)} областей</p>
               <p className="market-muted">Последнее наблюдение: {marketDate(data.observed_at)}</p>

@@ -7,7 +7,7 @@ import { useFavoriteEstimates, setEstimateFavorite, undoFavoriteEstimate, type F
 import { externalOfferUrl, mapCoordinates, offerKey, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { formatDecimal, formatRub } from '../utils/format';
 import { observationDate } from '../utils/valuationPresentation';
-import { addressMatchesMarket, cityForecastAvailable, cityMarketAvailable } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from '../utils/cities.mjs';
 import { CITY_NAMES } from '../utils/marketSections';
 import './market-sections.css';
 
@@ -50,6 +50,7 @@ function PriceTracking({ offer, status, item, failed, review }: { offer: SavedLi
 export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesProps) {
   const offers = useFavoriteOffers(), estimates = useFavoriteEstimates();
   const { actions: { setActiveTab }, meta, state: { selectedCity } } = useGeoEstate();
+  const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const engelsObservations = cityMarketAvailable('engels', meta.modelInfo) && offers.some(entry => entry.offer.city === 'engels');
   const currentOffers = useRef(offers);
   currentOffers.current = offers;
@@ -75,7 +76,8 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   const comparisonOrder = useRef<string[]>([]);
   const removalOrder = useRef<Record<'offer' | 'estimate', string[]>>({ offer:[], estimate:[] });
   const emptyActions = (kind: 'offer' | 'estimate') => kind === 'offer'
-    ? <button type="button" className="control-button" onClick={() => setActiveTab(selectedCity === 'engels' ? 'map' : 'anomalies')}>{selectedCity === 'engels' ? 'Открыть карту рынка' : 'Открыть радар'}</button>
+    ? <button type="button" className="control-button" onClick={() => setActiveTab(selectedCity === 'engels' ? (marketMapAvailable ? 'map' : 'analytics') : 'anomalies')}>
+      {selectedCity === 'engels' ? (marketMapAvailable ? 'Открыть карту рынка' : 'Открыть архив цен') : 'Открыть радар'}</button>
     : <button type="button" className="control-button" onClick={() => setActiveTab('calculator')}>Оценить квартиру</button>;
   useEffect(() => {
     if (!visible) setCompareOpen(false);
@@ -278,7 +280,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
     </details>}
     {noItems ? <section className="market-section favorite-empty">
       <h2>Пока ничего не сохранено</h2>
-      <p className="market-note">{selectedCity === 'engels' ? 'Сохраните объявление из своего города на карте рынка.' : 'Сохраните объявление в радаре или добавьте оценку после расчёта.'}</p>
+      <p className="market-note">{selectedCity === 'engels' ? (marketMapAvailable ? 'Сохраните объявление из своего города на карте рынка.' : 'Сохранение объявлений из Энгельса станет доступно после подключения слоя карты.') : 'Сохраните объявление в радаре или добавьте оценку после расчёта.'}</p>
       <div className="favorite-actions">{emptyActions('offer')}{emptyActions('estimate')}</div>
     </section> : <>
     <section className="market-section" aria-labelledby="favorite-offers-title"><div className="favorite-list-head"><h2 id="favorite-offers-title">Сохранённые объявления</h2>
@@ -296,7 +298,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
             {scoped ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
               : <p className="market-note">Для этого сохранённого снимка новые городские наблюдения недоступны.</p>}
             <div className="favorite-actions">{rowCheckbox(`offer:${key}`,offer.address)}
-              {scoped && mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
+              {scoped && cityMapAvailable(city, meta.modelInfo) && mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
               {link&&<a href={link} target="_blank" rel="noopener noreferrer" className="link-action">На площадку <ArrowUpRight size={15}/></a>}
               <button type="button" className="control-button favorite-remove" onClick={()=>removeFavorite(entry)} aria-label={`Удалить объявление: ${offer.address}`}><Trash2 size={16}/> Удалить</button>
             </div>

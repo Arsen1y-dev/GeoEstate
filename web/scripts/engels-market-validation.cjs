@@ -78,6 +78,8 @@ async function setup(browser, viewport, capability, config) {
       await empty.page.goto(new URL('?section=assessment&city=engels',base).href);
       await noForecast(empty.page).waitFor();
       await empty.page.getByText('Для Энгельса пока нет подтверждённого адресного индекса.').waitFor();
+      await empty.page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
+      await empty.page.getByText('Архивные наблюдения цен объявлений. Актуальность предложений не проверялась.').waitFor();
       await nav(empty.page,'Карта').click();
       await empty.page.getByText('Слой рынка Энгельса пока недоступен.').waitFor();
       assert(!empty.calls.some(q=>q.path.includes('market-map')));
@@ -144,7 +146,7 @@ async function setup(browser, viewport, capability, config) {
         assert.equal(new URL(page.url()).searchParams.get('city'),'engels');
         await page.reload(); await rows.first().waitFor();
         assert.equal(await rows.count(),2);
-        await nav(page,'Аналитика').click(); await heading(page,'Выборка · Энгельс').waitFor();
+        await nav(page,'Аналитика').click(); await heading(page,'Архив цен · Энгельс').waitFor();
         assert.equal(await page.locator('.market-report').getByText('Москва',{exact:true}).count(),0);
         assert(calls.some(q=>q.path.endsWith('/offer-radar/observations')&&q.city==='engels'));
         assert(calls.slice(marker).every(q=>q.city==null || q.city==='engels'), 'A selected Engels view must not fetch another city');

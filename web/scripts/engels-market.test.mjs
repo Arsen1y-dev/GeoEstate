@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cityForecastAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
+import { cityForecastAvailable, cityMapAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
 import { readDashboardRoute, offerIdentity, routeSearch } from '../src/utils/dashboardRoute.ts';
 import { readValuationDraft, writeValuationDraft } from '../src/utils/valuationDraft.ts';
 
@@ -13,6 +13,8 @@ test('Engels retains its own URL, review and capability without inheriting Sarat
   assert.equal(cityForecastAvailable('engels',{cities:{saratov:{forecast_supported:true}}}),false);
   const auth = { cities:{engels:{market_supported:true,forecast_supported:true,trained_city:'saratov'}} };
   assert.equal(cityMarketAvailable('engels',auth),true);
+  assert.equal(cityMapAvailable('engels',auth),false);
+  assert.equal(cityMapAvailable('engels',{cities:{engels:{market_supported:false,map_supported:true}}}),false);
   assert.equal(cityForecastAvailable('engels',auth),false);
   assert.equal(cityForecastAvailable('engels',{cities:{engels:{...auth.cities.engels,trained_city:'engels'}}}),true);
   assert.equal(cityForecastAvailable('saratov',null),true);

@@ -1,5 +1,5 @@
 import { Map, House, Radar, BarChart3, Heart, BookOpen, MapPin, Sun, Moon, ChevronDown } from 'lucide-react';
-import { cityMarketAvailable } from '../utils/cities.mjs';
+import { cityForecastAvailable, cityMarketAvailable } from '../utils/cities.mjs';
 import { useGeoEstate, type TabId } from '../context/GeoEstateContext';
 
 const sections = [
@@ -18,7 +18,9 @@ function preload(section: (typeof sections)[number]) {
 export function Navbar() {
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, isBackendHealthy, isDarkMode } = state;
-  const status = isBackendHealthy ? 'Сервис оценки доступен' : 'Нет связи с сервисом оценки';
+  const status = selectedCity === 'engels' && !cityForecastAvailable(selectedCity, meta.modelInfo)
+    ? cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Для Энгельса доступны архивные данные, модели оценки пока нет' : 'Рынок Энгельса пока недоступен'
+    : isBackendHealthy ? 'Сервис оценки доступен' : 'Нет связи с сервисом оценки';
   const theme = isDarkMode ? 'Включить светлую тему' : 'Включить тёмную тему';
 
   return (

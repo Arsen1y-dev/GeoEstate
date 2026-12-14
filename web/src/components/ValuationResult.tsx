@@ -131,6 +131,7 @@ interface ResultProps {
   priceLabel: string;
   forecastUnavailable?: boolean;
   onBrowseMarket?: () => void;
+  marketActionLabel?: string;
   priceEditor?: ReactNode;
   city: string;
   label: string;
@@ -146,7 +147,7 @@ interface ResultProps {
   favoriteAction?: ReactNode;
 }
 
-export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, onBrowseMarket, city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
+export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, marketActionLabel, onBrowseMarket, city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
   const { meta } = useGeoEstate();
   const prediction = result?.prediction;
   const spatial = prediction?.spatial_metrics;
@@ -190,7 +191,7 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
             ) : forecastUnavailable ? (
               <>
                 <p className="estimate-prompt">Для Энгельса пока нет проверенной модели оценки.</p>
-                {onBrowseMarket && <button type="button" className="link-action mt-2" onClick={onBrowseMarket}>Открыть карту рынка</button>}
+                {onBrowseMarket && <button type="button" className="link-action mt-2" onClick={onBrowseMarket}>{marketActionLabel}</button>}
               </>
             ) : (
               <p className="estimate-prompt">

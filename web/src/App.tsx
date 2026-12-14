@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import type { MarketListingTarget, RadarOffer, ValuationPrefill } from './types';
 import { isRadarOffer, mapCoordinates, offerKey } from './utils/radar';
-import { addressMatchesMarket, cityForecastAvailable, cityMarketAvailable } from './utils/cities.mjs';
+import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from './utils/cities.mjs';
 import { fetchOfferRadar } from './api';
 import { isSameOffer, offerIdentity, type OfferTrail } from './utils/dashboardRoute';
 import { useFavoriteOffers, type SavedListing } from './utils/favoriteOffers';
@@ -55,6 +55,7 @@ const DashboardShell: React.FC = () => {
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, prefillData, route } = state;
   const marketAvailable = cityMarketAvailable(selectedCity, meta.modelInfo);
+  const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const { openInCalculator, clearPrefill, openInMap, returnToOffer, clearMapTarget, setFavoriteTrail, setActiveTab } = actions;
 
@@ -162,7 +163,8 @@ const DashboardShell: React.FC = () => {
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <H3Map
               visible={activeTab === 'map'}
-              marketLayerAvailable={selectedCity !== 'engels' || meta.modelInfo?.cities?.engels?.map_supported === true}
+              marketLayerAvailable={marketMapAvailable}
+              onOpenArchive={() => setActiveTab('analytics')}
               initialPoint={mapPoint}
               initialListing={mapListing}
               initialListingOrigin={mapTrail?.origin}
@@ -181,7 +183,7 @@ const DashboardShell: React.FC = () => {
         {(!forecastAvailable && activeTab === 'anomalies') && <section className="workspace-width screen" aria-labelledby="radar-unavailable">
           <h1 id="radar-unavailable">Радар предложений</h1>
           <p className="market-note">Для Энгельса пока нет проверенной модели. Предложения «ниже оценки» не показываем.</p>
-          <button type="button" className="control-button mt-3" onClick={() => setActiveTab('map')}>Открыть карту рынка</button>
+          <button type="button" className="control-button mt-3" onClick={() => setActiveTab(marketMapAvailable ? 'map' : 'analytics')}>{marketMapAvailable ? 'Открыть карту рынка' : 'Открыть архив цен'}</button>
         </section>}
         {forecastAvailable && (activeTab === 'anomalies' || visited.has('anomalies')) && <div hidden={activeTab !== 'anomalies'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>

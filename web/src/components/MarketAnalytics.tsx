@@ -77,6 +77,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
     <header className="screen-heading"><h1 id="market-report-title">Аналитика рынка</h1>
       <label className="market-report-filter">Период<select aria-label="Период наблюдения" value={period} onChange={event=>setPublicFilters({ period: event.target.value })}>{periods.map(days=><option key={days} value={days}>{days} дней</option>)}</select></label>
     </header>
+    {engels && <p className="market-note">Архивные наблюдения цен объявлений. Актуальность предложений не проверялась.</p>}
     {status==='loading' ? <p role="status" className="market-note">Считаем показатели по выгрузкам…</p> : status==='error' ? <p role="alert" className="market-note">Не удалось загрузить аналитику. <button className="link-action" onClick={()=>setReload(n=>n+1)}><RefreshCw size={16}/> Повторить</button></p>
       : data && (engels && !city?.available ? <p className="market-note" role="status">Для Энгельса нет подтверждённой статистики в выбранном периоде.</p> : <>
         <section className="market-section market-trend-section" aria-labelledby="market-trend-title">
@@ -97,7 +98,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone }: { selecte
             </details>
           </details>
         </section>
-        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">{engels ? 'Выборка · Энгельс' : 'Сравнение трёх городов'}</h2>
+        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">{engels ? 'Архив цен · Энгельс' : 'Сравнение трёх городов'}</h2>
           <ul className={engels ? 'market-city-summaries market-city-single' : 'market-city-summaries'}>{data.cities.map(row=> <li key={row.city} data-active={row.city===selectedCity}>
             <h3>{CITY_NAMES[row.city]??row.city}</h3>
             {!row.available ? <p className="market-note">Выгрузка недоступна</p> : <>

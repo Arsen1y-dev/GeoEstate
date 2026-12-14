@@ -11,7 +11,7 @@ import { readValuationDraft, writeValuationDraft } from '../utils/valuationDraft
 import { matchedRadarEstimate } from '../utils/listingReview';
 import { parseRadarBudget, readValuationIntent, writeValuationIntent } from '../utils/valuationIntent';
 import { externalOfferUrl, mapCoordinates } from '../utils/radar';
-import { addressMatchesMarket, cityForecastAvailable, cityMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
 import { cityId, offerIdentity } from '../utils/dashboardRoute';
 import { sameListingAddress } from '../utils/addressSearch';
 import { useGeoEstate } from '../context/GeoEstateContext';
@@ -120,6 +120,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   selectedCity, prefillData, onClearPrefill, onOpenMap, onReturnToOffer, offerRestoreStatus,
 }) => {
   const { actions, meta } = useGeoEstate();
+  const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const [intent, setIntent] = useState(readValuationIntent);
   const [budgetText, setBudgetText] = useState('');
@@ -529,7 +530,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
               <span>{name}</span>
             </label>)}
         </fieldset>
-        <p>{!forecastAvailable ? 'Можно посмотреть записанные цены предложений на карте рынка.' :
+        <p>{!forecastAvailable ? 'Для Энгельса доступны сохранённые наблюдения цен. Актуальность предложений не проверялась.' :
           intent === 'buy' ? 'Проверьте цену объявления или посмотрите предложения по бюджету.' : 'Оцените квартиру по адресу и параметрам. Цену можно добавить позже.'}</p>
       </div>
       <dialog ref={dialog} className="estimate-history" aria-labelledby="history-title">
@@ -832,7 +833,8 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
             {offerRestoreStatus && <p role="status" className="valuation-help">{offerRestoreStatus === 'loading'
               ? 'Восстанавливаем параметры объявления…' : 'Не удалось восстановить параметры этого объявления.'}</p>}
           </div>}
-          <ValuationResult priceLabel={priceLabel} priceEditor={priceInResult && priceEditor} forecastUnavailable={!forecastAvailable} onBrowseMarket={() => onOpenMap()} city={selectedCity} label={sameCity && !locationDraft ? locationLabel : ''} result={currentEstimate} radarEstimate={currentSnapshot}
+          <ValuationResult priceLabel={priceLabel} priceEditor={priceInResult && priceEditor} forecastUnavailable={!forecastAvailable} marketActionLabel={marketMapAvailable ? 'Открыть карту рынка' : 'Открыть архив цен'}
+            onBrowseMarket={() => marketMapAvailable ? onOpenMap() : actions.setActiveTab('analytics')} city={selectedCity} label={sameCity && !locationDraft ? locationLabel : ''} result={currentEstimate} radarEstimate={currentSnapshot}
             area={formData.area_total} loading={loading} waitingForFactors={waitingForFactors} price={comparisonPrice}
             input={sameCity && !locationDraft && hasConfirmedPoint ? formData : undefined} listingReference={listingReference} error={error===CALCULATION_ERROR}
             favoriteAction={favoriteEstimate && !loading && <div className="calc-favorite-action">

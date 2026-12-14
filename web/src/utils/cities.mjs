@@ -10,6 +10,10 @@ export function cityMarketAvailable(city, info) {
   return city !== 'engels' || info?.cities?.engels?.market_supported === true;
 }
 
+export function cityMapAvailable(city, info) {
+  return city !== 'engels' || cityMarketAvailable(city, info) && info.cities.engels.map_supported === true;
+}
+
 export function cityForecastAvailable(city, info) {
   if (city !== 'engels') return true;
   const entry = info?.cities?.engels;
