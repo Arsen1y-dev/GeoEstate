@@ -11,6 +11,7 @@ import { isSameOffer, offerIdentity, type OfferTrail } from '../utils/dashboardR
 import { useSessionCityValue } from '../utils/useSessionCityValue';
 import { RadarOfferDetail } from './RadarOfferDetail';
 import { RadarDateAndBounds, RadarFilterSheet, RadarQuickFields } from './RadarFilterSheet';
+import { readRadarBudget } from '../utils/valuationIntent';
 import { radarFilterCount, type RadarControls } from '../utils/radarControls';
 import './offer-radar.css';
 
@@ -29,7 +30,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   const [data, setData] = useState<OfferRadarResult>();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reload, setReload] = useState(0);
-  const { state: { route }, actions: { setRadarTrail } } = useGeoEstate();
+  const { state: { route }, actions: { setRadarTrail, clearRadarBudget } } = useGeoEstate();
   const [publicFilters, setPublicFilters] = useSectionFilters('anomalies');
   const discount = Number(publicFilters.discount ?? 15);
   const rooms = publicFilters.rooms ?? 'all';
@@ -41,6 +42,8 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   const [privateFilters, setFilters] = useSessionCityValue('geoestate-radar-local-filters-v1', selectedCity, newFilters);
   const filters = useMemo(() => ({ ...newFilters, ...privateFilters, drop: publicFilters.drop === '1' }), [privateFilters, publicFilters.drop]);
   const trail = visible ? route.details.radar : undefined;
+  const budgetToken = visible ? route.details.radarBudgetIntent : undefined;
+  const budget = readRadarBudget(budgetToken, selectedCity);
   const rememberedOffers = useRef(new Map<string, RadarOffer>());
   const [advanced, setAdvanced] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia(narrowRadar).matches);
@@ -102,17 +105,19 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
     const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown')
       && (rooms === 'all' || (rooms === '4' ? row.rooms >= 4 : row.rooms === Number(rooms)))
       && (!term || `${row.address} ${row.offer_id} ${row.h3_res8 ?? ''}`.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').includes(term))
+      && (budget == null || row.actual_price <= budget)
       && matchesRadarFilters(row, filters, selectedCity, saved));
     return items.sort((a, b) => sort === 'price' ? a.actual_price - b.actual_price
       : sort === 'drop' ? (b.price_drop_pct ?? 0) - (a.price_drop_pct ?? 0) || b.undervalued_pct - a.undervalued_pct
         : sort === 'profit' ? (b.predicted_price - b.actual_price) - (a.predicted_price - a.actual_price)
           : b.undervalued_pct - a.undervalued_pct);
-  }, [data, includeArchive, rooms, search, filters, selectedCity, saved, sort]);
-  useEffect(() => { setPage(1); }, [search, rooms, includeArchive, discount, sort, filters]);
+  }, [data, includeArchive, rooms, search, filters, selectedCity, saved, sort, budget]);
+  useEffect(() => { setPage(1); }, [search, rooms, includeArchive, discount, sort, filters, budget]);
   const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const pageNumber = Math.min(trail?.page ?? page, pages);
   const current = matching.slice((pageNumber - 1) * PAGE_SIZE, pageNumber * PAGE_SIZE);
   const reset = (keepSearch = false) => {
+    clearRadarBudget();
     setFilters(newFilters); setDraft(newFilters); setValidation('');
     if (!keepSearch) setSearch('');
     setPublicFilters({ rooms: undefined, sort: undefined, discount: undefined, archive: undefined, drop: undefined });
@@ -161,7 +166,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
           <button type="button" aria-controls="offer-filters" aria-expanded={advanced} className="control-button" ref={advancedTrigger} onClick={() => { if (!advanced) { setDraft(filters); setValidation(''); } setAdvanced(open => !open); }}><SlidersHorizontal size={16} aria-hidden="true" /> Бюджет, площадь и даты</button>
           <button type="button" aria-pressed={filters.drop} className="control-button" onClick={() => setPublicFilters({ drop: filters.drop ? undefined : '1' })}>Цена снижалась</button>
           <button type="button" aria-pressed={filters.favorites} className="control-button" onClick={() => setFilters(before => ({...before, favorites: !before.favorites}))}><Heart size={16} fill={filters.favorites ? 'currentColor' : 'none'} aria-hidden="true" /> Только избранные</button>
-          {(activeFilters > 0 || search) && <button type="button" className="link-action" onClick={() => reset()}>Сбросить фильтры</button>}
+          {(activeFilters > 0 || search || budget != null) && <button type="button" className="link-action" onClick={() => reset()}>Сбросить фильтры</button>}
         </div>
         {advanced && <form id="offer-filters" aria-label="Бюджет, площадь и даты" className="offer-advanced" onSubmit={event => {
           event.preventDefault();const issue = filtersError(draft);setValidation(issue);
@@ -176,6 +181,10 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
       {compact && visible && sheetOpen && <RadarFilterSheet initial={filterValues} loading={status === 'loading'}
         onApply={value => { quickChange(value); closeSheet(); }} onReset={() => { reset(true); closeSheet(); }}
         onRefresh={() => { setReload(value => value + 1); closeSheet(); }} onClose={closeSheet} />}
+      {budget != null && <div className="offer-budget" aria-label="Бюджет из оценки">
+        <p>До <strong>{formatRub(budget)}</strong> <span>· Бюджет из оценки</span></p>
+        <button type="button" className="link-action" onClick={clearRadarBudget}>Убрать бюджет</button>
+      </div>}
     </section>
     {status === 'loading' ? <p className="offer-state" role="status">Загружаем объявления…</p> : status === 'error' ? <div className="offer-state"><p role="alert">Не удалось обновить список. Проверьте соединение.</p>
         {compact && <button type="button" className="control-button radar-retry" onClick={() => setReload(value => value + 1)}>Повторить</button>}</div>
@@ -194,7 +203,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
                   if (!identity) return;
                   originalFocus.current = event.currentTarget;
                   rememberedOffers.current.set(key, item);
-                  setRadarTrail({ offer: identity, origin: 'anomalies', filters: publicFilters, page: pageNumber, scroll: window.scrollY });
+                  setRadarTrail({ offer: identity, origin: 'anomalies', filters: publicFilters, page: pageNumber, scroll: window.scrollY, radarBudgetIntent: budgetToken });
                 }}>{item.address}</button>
                   <span>{item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`} · {formatDecimal(item.area_total)} м² · {SOURCE_NAMES[item.source ?? ''] ?? 'Выгрузка'}
                     {saved.has(key) && <> · <Heart size={13} fill="currentColor" aria-label="В избранном" /></>}

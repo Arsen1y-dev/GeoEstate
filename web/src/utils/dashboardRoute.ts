@@ -1,8 +1,8 @@
 export type TabId = 'calculator' | 'map' | 'anomalies' | 'analytics' | 'favorites' | 'about';
 export type FilterQuery = Record<string, string>;
 export type OfferIdentity = { city: string; source: string; offerId: string };
-export type OfferTrail = { offer: OfferIdentity; origin: 'anomalies' | 'favorites'; page?: number; scroll?: number; filters?: FilterQuery };
-export type NavigationDetails = { radar?: OfferTrail; favorites?: OfferTrail; map?: OfferTrail; assessment?: OfferTrail; mapIntent?: string };
+export type OfferTrail = { offer: OfferIdentity; origin: 'anomalies' | 'favorites'; page?: number; scroll?: number; filters?: FilterQuery; radarBudgetIntent?: string };
+export type NavigationDetails = { radar?: OfferTrail; favorites?: OfferTrail; map?: OfferTrail; assessment?: OfferTrail; mapIntent?: string; radarBudgetIntent?: string };
 export type DashboardRoute = { tab: TabId; city: string; filters: FilterQuery; details: NavigationDetails };
 
 const sections: Record<TabId, string> = { calculator: 'assessment', map: 'map', anomalies: 'radar', analytics: 'analytics', favorites: 'favorites', about: 'about' };
@@ -29,13 +29,19 @@ export function validFilters(tab: TabId, params: URLSearchParams | FilterQuery):
   return values;
 }
 
+function radarBudgetToken(value: unknown): string | undefined {
+  return typeof value === 'string' && /^\d{1,20}-\d{1,9}$/.test(value) ? value : undefined;
+}
+
 function readTrail(value: unknown, city?: string): OfferTrail | undefined {
   if (!value || typeof value !== 'object') return;
   const row = value as OfferTrail;
   if ((row.origin !== 'anomalies' && row.origin !== 'favorites') || !cityId(row.offer?.city) || (city && row.offer.city !== city) ||
       typeof row.offer.offerId !== 'string' || !/^[\w-]{1,64}$/.test(row.offer.offerId) || !sources.has(row.offer.source)) return;
+  const radarBudgetIntent = row.origin === 'anomalies' ? radarBudgetToken(row.radarBudgetIntent) : undefined;
   return { offer: { city: row.offer.city, source: row.offer.source, offerId: row.offer.offerId }, origin: row.origin,
     ...(row.origin === 'anomalies' ? { filters: validFilters('anomalies', row.filters && typeof row.filters === 'object' ? row.filters : {}) } : {}),
+    ...(radarBudgetIntent ? { radarBudgetIntent } : {}),
     ...(Number.isInteger(row.page) && row.page! >= 1 ? { page: row.page } : {}),
     ...(typeof row.scroll === 'number' && Number.isFinite(row.scroll) && row.scroll >= 0 ? { scroll: row.scroll } : {}) };
 }
@@ -46,7 +52,7 @@ export function readDashboardRoute(search: string, value: unknown): DashboardRou
   const tab = tabs.find(key => sections[key] === section || key === section) ?? 'calculator';
   const city = cityId(params.get('city')) ?? 'moscow';
   const history = (value as { geoestate?: NavigationDetails } | null)?.geoestate;
-  const details = tab === 'anomalies' ? { radar: readTrail(history?.radar, city) }
+  const details = tab === 'anomalies' ? { radar: readTrail(history?.radar, city), radarBudgetIntent: radarBudgetToken(history?.radarBudgetIntent) }
     : tab === 'favorites' ? { favorites: readTrail(history?.favorites) }
     : tab === 'map' ? { map: readTrail(history?.map, city),
       mapIntent: typeof history?.mapIntent === 'string' && /^\d{1,20}$/.test(history.mapIntent) ? history.mapIntent : undefined }

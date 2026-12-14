@@ -129,3 +129,17 @@
   .offer-results-head .radar-freshness { font-size: .74rem; }
   .radar-sheet-body .offer-filter-field :is(input, select) { font-size: 1rem; }
 }
+
+.offer-budget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: .85rem;
+  font-size: .875rem;
+  padding-top: .4rem;
+  border-top: 1px solid var(--line);
+}
+.offer-budget strong { font-variant-numeric: tabular-nums; }
+.offer-budget p span { color: var(--secondary); }
+.offer-budget .link-action { margin: 0; min-height: 2.75rem; }

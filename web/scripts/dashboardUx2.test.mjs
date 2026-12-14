@@ -60,3 +60,16 @@ test('assessment restores its exact offer privately and never encodes listing fi
   assert.equal(readDashboardRoute('?section=assessment&city=spb',data).details.assessment,undefined);
   assert.equal(readDashboardRoute('?section=assessment&city=moscow',{geoestate:{assessment:{...trail,offer:{...trail.offer,source:'fake'}}}}).details.assessment,undefined);
 });
+
+test('budget handoff uses only a private token and preserves it on an exact radar offer trail', () => {
+  const token = '1797250422000-2';
+  const trail = { offer:{city:'moscow',source:'yandex',offerId:'130'}, origin:'anomalies', radarBudgetIntent:token };
+  const shared = '?section=radar&city=moscow&discount=30&budget=6543000&radarBudgetIntent=' + token;
+  const route = readDashboardRoute(shared,{geoestate:{radar:trail,radarBudgetIntent:token}});
+  assert.equal(route.details.radarBudgetIntent,token);
+  assert.equal(route.details.radar.radarBudgetIntent,token);
+  assert.equal(routeSearch(route),'?section=radar&city=moscow&discount=30');
+  assert.equal(readDashboardRoute(shared,null).details.radarBudgetIntent,undefined);
+  assert.equal(readDashboardRoute(shared,{geoestate:{radarBudgetIntent:'не токен'}}).details.radarBudgetIntent,undefined);
+  assert.equal(readDashboardRoute('?section=assessment&city=moscow',{geoestate:{assessment:trail}}).details.assessment.radarBudgetIntent,token);
+});

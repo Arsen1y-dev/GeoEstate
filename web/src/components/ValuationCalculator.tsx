@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ChevronDown, FileText, Heart, History, Link2, RotateCcw, SlidersHorizontal, Wand2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, FileText, Heart, History, Link2, RotateCcw, Search, SlidersHorizontal, Wand2, X } from 'lucide-react';
 import { ApartmentInput, ListingReference, RadarEstimate, ValuationPrefill } from '../types';
 import { predictPrice, explainPrice, fetchBuilding, fetchListingSnapshot } from '../api';
 import { AddressSearch, type Place } from './AddressSearch';
@@ -9,6 +9,9 @@ import { addEstimate, estimateWithSellerPrice, observationDate, presentationPric
 import { estimateFavoriteKey, setEstimateFavorite, useFavoriteEstimates } from '../utils/favoriteEstimates';
 import { readValuationDraft, writeValuationDraft } from '../utils/valuationDraft';
 import { matchedRadarEstimate } from '../utils/listingReview';
+import { parseRadarBudget, readValuationIntent, writeValuationIntent } from '../utils/valuationIntent';
+import { externalOfferUrl, mapCoordinates } from '../utils/radar';
+import { cityId, offerIdentity } from '../utils/dashboardRoute';
 import { sameListingAddress } from '../utils/addressSearch';
 import { useGeoEstate } from '../context/GeoEstateContext';
 const PointPicker = lazy(() => import('./ValuationPointPicker').then(module => ({ default: module.ValuationPointPicker })));
@@ -85,6 +88,18 @@ interface ValuationCalculatorProps {
   offerRestoreStatus?: 'loading' | 'unavailable';
 }
 
+type CityValuation = {
+  input: ApartmentInput;
+  label: string;
+  query: string;
+  hasPoint: boolean;
+  manual: boolean;
+  price?: number;
+  reference?: ListingReference;
+  result: Estimate | null;
+  radarEstimate?: RadarEstimate;
+};
+
 function emptyDraft(city: string): ApartmentInput {
   const { lat, lon } = CITY_PRESETS[city][0];
   return {
@@ -104,6 +119,10 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   selectedCity, prefillData, onClearPrefill, onOpenMap, onReturnToOffer, offerRestoreStatus,
 }) => {
   const { actions } = useGeoEstate();
+  const [intent, setIntent] = useState(readValuationIntent);
+  const [budgetText, setBudgetText] = useState('');
+  const [budgetError, setBudgetError] = useState(false);
+  const budget = parseRadarBudget(budgetText);
   const [initialDraft] = useState(() => readValuationDraft(selectedCity));
   const [formData, updateForm] = useState(() => ({ ...emptyDraft(selectedCity), ...initialDraft?.input }));
   const [locationLabel, setLocationLabel] = useState(initialDraft?.label ?? '');
@@ -116,15 +135,17 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   const [radarEstimate, setRadarEstimate] = useState<RadarEstimate>();
   const [result, setResult] = useState<Estimate | null>(null);
   const [history, setHistory] = useState(readEstimateHistory);
+  const cityValuations = useRef(new Map<string, CityValuation>());
   const favorites = useFavoriteEstimates();
-  const comparisonPrice = sellerPriceForComparison(listingPrice);
-  const favoriteEstimate = result && !locationDraft && (listingPrice == null || comparisonPrice != null)
+  const sameCity = formData.city === selectedCity;
+  const comparisonPrice = sameCity ? sellerPriceForComparison(listingPrice) : undefined;
+  const favoriteEstimate = sameCity && result && !locationDraft && (listingPrice == null || comparisonPrice != null)
     ? estimateWithSellerPrice(result, comparisonPrice) : null;
   const favorite = favoriteEstimate && favorites.find(entry => entry.key === estimateFavoriteKey(favoriteEstimate));
   const updateFavorite = !!favorite && favorite.estimate.price !== favoriteEstimate?.price;
   const [listingReference, setListingReference] = useState<ListingReference>();
   const [importUrl, setImportUrl] = useState('');
-  const [importState, setImportState] = useState<{ phase: 'idle' | 'loading' | 'error' | 'success'; message?: string }>({ phase: 'idle' });
+  const [importState, setImportState] = useState<{ phase: 'idle' | 'loading' | 'error' | 'success'; message?: string; note?: string }>({ phase: 'idle' });
   const [pointPicker, setPointPicker] = useState<{ initialPoint?: [number, number] }>();
   const [houseHint, setHouseHint] = useState('');
   const [locationNotice, setLocationNotice] = useState('');
@@ -240,7 +261,24 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   }
 
   useEffect(() => {
-    if (!prefillData && formData.city !== selectedCity) restoreManualDraft();
+    if (sameCity) return;
+    const outgoing = cityId(formData.city);
+    if (outgoing) {
+      // Only carry the last visible calculation/snapshot for each of the three cities.
+      // Manual drafts are stored separately and an imported offer never overwrites one.
+      if (result || radarEstimate) cityValuations.current.set(outgoing, {
+        input: formData, label: locationLabel, query: locationQuery, price: listingPrice, hasPoint: hasConfirmedPoint,
+        manual: manualDraft, reference: listingReference, result, radarEstimate,
+      });
+      else cityValuations.current.delete(outgoing);
+    }
+    if (prefillData) return;
+    const saved = cityValuations.current.get(selectedCity);
+    if (saved) {
+      restore(saved.input, saved.label, saved.price, saved.reference, { manual: saved.manual, query: saved.query, hasPoint: saved.hasPoint });
+      setResult(saved.result);
+      setRadarEstimate(saved.radarEstimate);
+    } else restoreManualDraft();
   }, [selectedCity, prefillData]);
 
   useEffect(() => {
@@ -301,10 +339,12 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
 
   function handleCalculate(event: React.FormEvent) {
     event.preventDefault();
+    if (!sameCity) return;
     let issue: [string, string] | undefined;
     if (locationDraft || !locationLabel || !hasConfirmedPoint) issue = ['calc-location', LOCATION_ERROR];
     else if (formData.area_total < 10 || formData.area_total > 500) issue = ['calc-area', 'Укажите площадь от 10 до 500 м².'];
-    else if (listingPrice != null && comparisonPrice == null) issue = ['calc-seller-price', 'Укажите цену продавца целым числом от 1 ₽ или оставьте поле пустым.'];
+    else if (!Number.isInteger(formData.rooms) || formData.rooms < 0 || formData.rooms > 10) issue = ['calc-room-choice', 'Укажите количество комнат.'];
+    else if (listingPrice != null && comparisonPrice == null) issue = ['calc-seller-price', 'Укажите цену целым числом от 1 ₽ или оставьте поле пустым.'];
     else if (formData.floor && formData.floors_total && formData.floor > formData.floors_total) {
       issue = ['calc-floor', 'Этаж квартиры не может быть выше этажности дома.'];
     }
@@ -390,33 +430,37 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
 
   async function importListing() {
     listingRequest.current?.abort();
-    let url: URL;
-    try {
-      url = new URL(importUrl.trim());
-      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 1200) throw new Error();
-    } catch {
-      setImportState({ phase: 'error', message: 'Вставьте прямую HTTPS-ссылку на объявление.' });
+    const link = externalOfferUrl(importUrl.trim());
+    if (!link || link.length > 1200) {
+      setImportState({ phase: 'error', message: 'Вставьте прямую HTTPS-ссылку на объявление Яндекс Недвижимости, Авито или Циан. Или заполните параметры ниже.' });
       return;
     }
+    const url = new URL(link);
     const controller = new AbortController();
     listingRequest.current = controller;
     setImportState({ phase: 'loading' });
     try {
       const record = await fetchListingSnapshot(selectedCity, url.origin + url.pathname, controller.signal);
       if (controller.signal.aborted) return;
-      if (typeof record?.offer_id !== 'string' || typeof record.address !== 'string' || !CITY_PRESETS[record.city]) {
+      if (!record || typeof record.offer_id !== 'string' || !cityId(record.city) || !offerIdentity(record, selectedCity) || typeof record.address !== 'string' || !record.address.trim()) {
         throw new Error('В локальной выгрузке нет пригодных параметров объявления.');
       }
-      const reference: ListingReference = { offerId: record.offer_id, source: record.source, observedAt: record.observed_at, status: record.status };
-      setImportState({ phase: 'success', message: record.status === 'withdrawn' ? 'Найден снимок снятого объявления.' : 'Параметры взяты из локальной выгрузки.' });
-      actions.openInCalculator({ city: record.city, locationLabel: record.address, listingPrice: record.price ?? undefined, listingImport: true,
-        ...(record.rooms != null ? { rooms: record.rooms } : {}), ...(record.area_total != null ? { area_total: record.area_total } : {}),
-        ...(record.latitude != null && record.longitude != null ? { latitude: record.latitude, longitude: record.longitude } : {}),
+      const point = mapCoordinates({ city: record.city, latitude: record.latitude ?? undefined, longitude: record.longitude ?? undefined }, selectedCity);
+      const rooms = typeof record.rooms === 'number' && Number.isInteger(record.rooms) && record.rooms >= 0 && record.rooms <= 10 ? record.rooms : -1;
+      const area = typeof record.area_total === 'number' && record.area_total >= 10 && record.area_total <= 500 ? record.area_total : 0;
+      const price = sellerPriceForComparison(record.price ?? undefined);
+      const reference: ListingReference = { offerId: record.offer_id, source: record.source, observedAt: record.observed_at, status: record.status === 'observed' || record.status === 'withdrawn' ? record.status : 'unknown' };
+      const missing = [!point && 'адрес', rooms < 0 && 'комнатность', !area && 'площадь', !price && 'цену продавца'].filter(Boolean).join(', ');
+      setImportState({ phase: 'success', message: record.status === 'withdrawn' ? 'Найден снимок снятого объявления.' : 'Параметры взяты из локальной выгрузки.',
+        note: missing ? `Уточните вручную: ${missing}.` : 'Площадка не проверялась.' });
+      actions.openInCalculator({ city: record.city, locationLabel: record.address, listingPrice: price, listingImport: true,
+        rooms, area_total: area, ...(point ? { latitude: point[0], longitude: point[1] } : {}),
         floor: record.floor ?? undefined, building_year: record.house?.building_year ?? undefined,
         floors_total: record.house?.floors_total ?? undefined, building_type: record.house?.building_type ?? 'other', listingReference: reference,
       });
     } catch (error) {
-      if (!controller.signal.aborted) setImportState({ phase: 'error', message: error instanceof Error ? error.message : 'Не удалось прочитать локальную выгрузку.' });
+      if (!controller.signal.aborted) setImportState({ phase: 'error', message: error instanceof Error && !['AbortError', 'TypeError'].includes(error.name)
+        ? error.message : 'Локальная выгрузка недоступна. Параметры можно заполнить вручную.' });
     } finally {
       if (listingRequest.current === controller) listingRequest.current = null;
     }
@@ -443,6 +487,22 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
     ['building_year', 'Год постройки', 'calc-year', 1850, 2030],
   ] as const;
 
+  const currentEstimate = sameCity && !locationDraft ? result : null;
+  const currentSnapshot = sameCity && !locationDraft ? radarEstimate : undefined;
+  const priceInResult = intent === 'sell' && currentEstimate != null;
+  const priceLabel = listingReference ? 'Цена продавца' : intent === 'sell' ? 'Ваша цена' : 'Цена для сравнения';
+  const priceEditor = <div className="calc-price-editor">
+    <label htmlFor="calc-seller-price">{priceLabel}, ₽ <span className="valuation-help">необязательно</span></label>
+    <input id="calc-seller-price" form="valuation-editor" className="calc-field px-3 mt-2" type="number" min="1" max="100000000000" step="1" inputMode="numeric"
+      placeholder={intent === 'sell' ? 'Сравнить с диапазоном' : 'Для сравнения с оценкой'}
+      value={listingPrice ?? ''} aria-invalid={listingPrice != null && comparisonPrice == null}
+      onKeyDown={event => { if (priceInResult && event.key === 'Enter') event.preventDefault(); }}
+      onChange={event => setListingPrice(event.target.value ? Number(event.target.value) : undefined)} />
+    {priceInResult && <p className="valuation-help mt-1">{listingPrice != null && comparisonPrice == null
+      ? 'Введите целую сумму от 1 ₽ до 100 млрд ₽.' : 'Цена для сравнения. Прогноз не меняется.'}</p>}
+    {listingReference && <p className="valuation-help mt-1">{listingReference.status === 'withdrawn' ? 'Снято с публикации. ' : ''}{observed ? `Снимок объявления от ${observed}.` : 'Дата снимка неизвестна.'}</p>}
+  </div>;
+
   return (
     <div className="workspace-width screen screen-calc">
       <div className="screen-heading">
@@ -450,6 +510,17 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
         <button className="history-button" type="button" onClick={() => dialog.current?.showModal()}>
           <History size={17} /> История
         </button>
+      </div>
+      <div className="valuation-intent">
+        <fieldset className="valuation-intent-switch">
+          <legend className="sr-only">Цель оценки</legend>
+          {([['buy', 'Покупаю'], ['sell', 'Продаю']] as const).map(([value, name]) =>
+            <label key={value}>
+              <input type="radio" name="valuation-intent" checked={intent === value} onChange={() => { setIntent(value); writeValuationIntent(value); }} />
+              <span>{name}</span>
+            </label>)}
+        </fieldset>
+        <p>{intent === 'buy' ? 'Проверьте цену объявления или посмотрите предложения по бюджету.' : 'Оцените квартиру по адресу и параметрам. Цену можно добавить позже.'}</p>
       </div>
       <dialog ref={dialog} className="estimate-history" aria-labelledby="history-title">
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -471,6 +542,39 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
         ))}
       </dialog>
       <div className="valuation-grid">
+        <div className="calc-editor">
+          <div className="panel valuation-buyer-actions" hidden={intent !== 'buy'}>
+            <details className="listing-import" name="valuation-buyer-action">
+              <summary><Link2 size={16} aria-hidden="true" /> Вставить ссылку на объявление <ChevronDown size={16} aria-hidden="true" /></summary>
+              <div className="listing-import-body">
+                <label htmlFor="calc-listing-url">Ссылка на объявление</label>
+                <input id="calc-listing-url" type="text" inputMode="url" className="calc-field px-3" placeholder="https://…" value={importUrl}
+                  onChange={event => { listingRequest.current?.abort(); setImportState({ phase: 'idle' }); setImportUrl(event.target.value); }}
+                  onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (importState.phase !== 'loading') void importListing(); } }} />
+                <button type="button" className="control-button" disabled={!importUrl.trim() || importState.phase === 'loading'} onClick={() => void importListing()}>{importState.phase === 'loading' ? 'Ищем в выгрузке…' : 'Заполнить из объявления'}</button>
+                {importState.phase === 'success' && !locationDraft && hasConfirmedPoint && formData.rooms >= 0 && formData.area_total >= 10 &&
+                  <button type="submit" form="valuation-editor" className="estimate-button" disabled={loading}>{loading ? 'Считаем стоимость…' : 'Оценить это объявление'}</button>}
+                {importState.message ? <p role={importState.phase === 'error' ? 'alert' : 'status'} className="valuation-help">{importState.message}</p> : <p className="valuation-help">Поиск по сохранённым объявлениям, без обращения к площадке.</p>}
+                {importState.note && <p className="valuation-help">{importState.note}</p>}
+              </div>
+            </details>
+            <details className="listing-import" name="valuation-buyer-action">
+              <summary><Search size={16} aria-hidden="true" /> Ищу по бюджету <ChevronDown size={16} aria-hidden="true" /></summary>
+              <form className="listing-import-body" onSubmit={event => {
+                event.preventDefault();
+                if (budget == null) { setBudgetError(true); return; }
+                actions.openRadarBudget(budget);
+              }} noValidate>
+                <label htmlFor="calc-budget">Бюджет до, ₽</label>
+                <input id="calc-budget" type="text" inputMode="numeric" maxLength={24} className="calc-field px-3"
+                  placeholder="Например, 12 000 000" value={budgetText} aria-invalid={budgetError}
+                  aria-describedby={budgetError ? "calc-budget-error" : "calc-budget-help"} onChange={event => { setBudgetError(false); setBudgetText(event.target.value); }} />
+                {budgetError && <p id="calc-budget-error" className="valuation-help" role="alert">Укажите бюджет целым числом от 1 до 100 млрд ₽.</p>}
+                <p id="calc-budget-help" className="valuation-help">Добавим ограничение цены в радаре для выбранного города. Остальные фильтры сохранятся.</p>
+                <button type="submit" className="control-button">Найти предложения <ArrowRight size={16} aria-hidden="true" /></button>
+              </form>
+            </details>
+          </div>
         <form id="valuation-editor" className="calc-form panel" onSubmit={handleCalculate}>
           <div className="calc-form-heading">
             <h2>Параметры</h2>
@@ -496,7 +600,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
             <legend className="mb-2">Количество комнат</legend>
             <div className="room-control">
               {[0, 1, 2, 3, 4].map(rooms => (
-                <button key={rooms} type="button" className="room-choice" aria-pressed={formData.rooms === rooms}
+                <button key={rooms} type="button" id={rooms === 0 ? "calc-room-choice" : undefined} className="room-choice" aria-pressed={formData.rooms === rooms}
                   onClick={() => setFormData({ ...formData, rooms })}>
                   {rooms || 'Студия'}
                 </button>
@@ -526,23 +630,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
               className="area-slider" value={formData.area_total || 10} onChange={event => setArea(Number(event.target.value))} />
             <div className="area-scale"><span>10 м²</span><span>500 м²</span></div>
           </div>
-          <div>
-            <label htmlFor="calc-seller-price">Цена продавца, ₽ <span className="valuation-help">необязательно</span></label>
-            <input id="calc-seller-price" className="calc-field px-3 mt-2" type="number" min="1" max="100000000000" step="1" inputMode="numeric" placeholder="Для сравнения с оценкой"
-              value={listingPrice ?? ''} onChange={event => setListingPrice(event.target.value ? Number(event.target.value) : undefined)} />
-            {listingReference && <p className="valuation-help mt-1">{listingReference.status === 'withdrawn' ? 'Снято с публикации. ' : ''}{observed ? `Снимок объявления от ${observed}.` : 'Дата снимка неизвестна.'}</p>}
-          </div>
-          <details className="listing-import">
-            <summary><Link2 size={16} aria-hidden="true" /> Вставить ссылку на объявление <ChevronDown size={16} aria-hidden="true" /></summary>
-            <div className="listing-import-body">
-              <label htmlFor="calc-listing-url">Ссылка на объявление</label>
-              <input id="calc-listing-url" type="text" inputMode="url" className="calc-field px-3" placeholder="https://…" value={importUrl}
-                onChange={event => { listingRequest.current?.abort(); setImportState({ phase: 'idle' }); setImportUrl(event.target.value); }}
-                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (importState.phase !== 'loading') void importListing(); } }} />
-              <button type="button" className="control-button" disabled={!importUrl.trim() || importState.phase === 'loading'} onClick={() => void importListing()}>{importState.phase === 'loading' ? 'Ищем в выгрузке…' : 'Заполнить из объявления'}</button>
-              {importState.message ? <p role={importState.phase === 'error' ? 'alert' : 'status'} className="valuation-help">{importState.message}</p> : <p className="valuation-help">Поиск по сохранённым объявлениям, без обращения к площадке.</p>}
-            </div>
-          </details>
+          {!priceInResult && priceEditor}
           <details className="group" ref={details}>
             <summary className="cursor-pointer list-none flex items-center gap-2">
               <SlidersHorizontal size={17} /> Дополнительные параметры
@@ -727,15 +815,16 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
             {loading ? 'Считаем стоимость…' : <>{radarEstimate ? 'Пересчитать оценку' : 'Оценить квартиру'} <ArrowRight size={19} /></>}
           </button>
         </form>
+        </div>
         <section ref={results} tabIndex={-1} aria-label="Результат оценки" aria-live="polite" aria-busy={loading} className="calc-results">
           {onReturnToOffer && <div className="calc-offer-trail">
             <button type="button" className="link-action" onClick={onReturnToOffer}><ArrowLeft size={16} aria-hidden="true" /> Назад к объявлению</button>
             {offerRestoreStatus && <p role="status" className="valuation-help">{offerRestoreStatus === 'loading'
               ? 'Восстанавливаем параметры объявления…' : 'Не удалось восстановить параметры этого объявления.'}</p>}
           </div>}
-          <ValuationResult city={selectedCity} label={locationDraft ? '' : locationLabel} result={locationDraft ? null : result} radarEstimate={locationDraft ? undefined : radarEstimate}
+          <ValuationResult priceLabel={priceLabel} priceEditor={priceInResult && priceEditor} city={selectedCity} label={sameCity && !locationDraft ? locationLabel : ''} result={currentEstimate} radarEstimate={currentSnapshot}
             area={formData.area_total} loading={loading} waitingForFactors={waitingForFactors} price={comparisonPrice}
-            input={!locationDraft && hasConfirmedPoint ? formData : undefined} listingReference={listingReference} error={error===CALCULATION_ERROR}
+            input={sameCity && !locationDraft && hasConfirmedPoint ? formData : undefined} listingReference={listingReference} error={error===CALCULATION_ERROR}
             favoriteAction={favoriteEstimate && !loading && <div className="calc-favorite-action">
               <button type="button" className="control-button" aria-pressed={updateFavorite ? undefined : !!favorite}
                 onClick={() => setEstimateFavorite(favoriteEstimate, !favorite || updateFavorite)}>

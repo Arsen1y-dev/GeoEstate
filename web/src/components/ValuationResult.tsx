@@ -5,7 +5,7 @@ import { useGeoEstate } from '../context/GeoEstateContext';
 import { formatRub, formatNum, formatDecimal } from '../utils/format';
 import { presentationPrice, sellerComparisonText } from '../utils/valuationPresentation';
 import { fetchNearby } from '../api';
-import { externalOfferUrl, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
+import { externalOfferUrl, localMarketDay, radarDayLabel, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { matchedRadarEstimate, priceWarning } from '../utils/listingReview';
 import { ListingReview } from './ListingReview';
 
@@ -100,13 +100,18 @@ function Nearby({ input, listing }: { input: ApartmentInput; listing?: ListingRe
 
   const count = data?.items.length ?? 0;
   const radius = data ? `${formatDecimal(data.radiusKm)} км` : '';
+  const days = data?.items.map(item => localMarketDay(item.observed_at, city)).sort() ?? [];
+  const firstDay = days[0], lastDay = days[count - 1];
+  const dates = firstDay === lastDay ? radarDayLabel(lastDay) : `${radarDayLabel(firstDay)} – ${radarDayLabel(lastDay)}`;
+
   return <section className="panel nearby" aria-labelledby="nearby-title" aria-busy={loading}>
     <h2 id="nearby-title">Похожие квартиры поблизости</h2>
     {loading ? <p role="status" className="valuation-help">Ищем в локальной выгрузке…</p> : error ? <p role="alert" className="valuation-help">Не удалось загрузить похожие квартиры. <button type="button" className="link-action" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>
       : !count ? <p className="valuation-help">В пределах {radius} в локальной выгрузке нет предложений с такой комнатностью и близкой площадью.</p>
         : <>
           {count < 3 && <p className="valuation-help"><strong>Мало похожих предложений: {count}.</strong> По ним одним сложно судить о цене.</p>}
-          <p className="valuation-help">Ближайшие предложения с такой же комнатностью и близкой площадью в радиусе {radius}. Цены из объявлений, не сделок. Доступность не проверялась.</p>
+          <p className="nearby-evidence"><strong>Показано {count}</strong> · Наблюдения: {dates}</p>
+          <p className="valuation-help">Та же комнатность, близкая площадь и расстояние до {radius}. Это цены объявлений для сравнения, не цены сделок. Доступность не проверялась.</p>
           <ul className="nearby-list">{data!.items.map(item => <li key={`${item.source}:${item.offer_id}`}>
             <div className="nearby-title"><a href={externalOfferUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.address} <ArrowUpRight size={14} aria-hidden="true" /></a><strong>{formatRub(item.price)}</strong></div>
             <p className="nearby-metrics">{item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`} · {formatDecimal(item.area_total)} м² · <strong>{formatRub(item.price / item.area_total)} за м²</strong></p>
@@ -117,6 +122,8 @@ function Nearby({ input, listing }: { input: ApartmentInput; listing?: ListingRe
 }
 
 interface ResultProps {
+  priceLabel: string;
+  priceEditor?: ReactNode;
   city: string;
   label: string;
   result: Estimate | null;
@@ -131,7 +138,7 @@ interface ResultProps {
   favoriteAction?: ReactNode;
 }
 
-export function ValuationResult({ city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
+export function ValuationResult({ priceLabel, priceEditor, city, label, result, price, radarEstimate, input, listingReference, area, loading, waitingForFactors, error, favoriteAction }: ResultProps) {
   const { meta } = useGeoEstate();
   const prediction = result?.prediction;
   const spatial = prediction?.spatial_metrics;
@@ -182,14 +189,15 @@ export function ValuationResult({ city, label, result, price, radarEstimate, inp
           </div>
           <div className="price-photo" aria-hidden="true" />
         </div>
-        {!!price && (
+        {(price || priceEditor) && (
           <div className="comparison">
-            <dl className="seller-price-summary">
-              <div><dt>Цена продавца</dt><dd>{formatRub(price)}</dd></div>
-              {positive(area) && <div><dt>Цена продавца за м²</dt><dd>{formatRub(price / area)}</dd></div>}
-            </dl>
+            {priceEditor}
+            {!!price && <dl className="seller-price-summary">
+              {!priceEditor && <div><dt>{priceLabel}</dt><dd>{formatRub(price)}</dd></div>}
+              {positive(area) && <div><dt>{priceLabel} за м²</dt><dd>{formatRub(price / area)}</dd></div>}
+            </dl>}
             {warning && <strong className="comparison-warning">Требует проверки</strong>}
-            {comparedPrice != null && <p>{sellerComparisonText(price, comparedPrice, range, formatRub)}</p>}
+            {price != null && comparedPrice != null && <p>{sellerComparisonText(price, comparedPrice, range, formatRub)}</p>}
             {showExactBounds && range && <p className="valuation-help">
               Границы до округления: {formatRub(range.lower_bound)} – {formatRub(range.upper_bound)}.
             </p>}
@@ -204,6 +212,7 @@ export function ValuationResult({ city, label, result, price, radarEstimate, inp
             : <p className="valuation-help">Новый прогноз может отличаться от оценки из радара.</p>}
         </div>}
         {warning && <div className="comparison"><ListingReview savedOnly={warning === 'saved'} /></div>}
+        {prediction && <p className="comparison valuation-help">Прогноз по адресу и характеристикам квартиры. Модель опирается на цены объявлений, не сделок.</p>}
         {spatial && (
           <dl className="neighborhood">
             <div>

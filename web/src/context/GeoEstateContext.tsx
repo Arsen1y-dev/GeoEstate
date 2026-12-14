@@ -4,6 +4,7 @@ import { checkHealth, fetchModelInfo } from '../api';
 import { runWithViewTransition } from '../components/ViewTransition';
 
 import { cityId, readDashboardRoute, routeSearch, validFilters, type DashboardRoute, type FilterQuery, type NavigationDetails, type OfferTrail, type TabId } from '../utils/dashboardRoute';
+import { saveRadarBudget } from '../utils/valuationIntent';
 export type { TabId } from '../utils/dashboardRoute';
 
 const routeKey = (tab: TabId, city: string) => `${tab}:${city}`;
@@ -41,6 +42,8 @@ export interface GeoEstateContextValue {
     toggleDarkMode: () => void;
     openInCalculator: (preset: ValuationPrefill, trail?: OfferTrail) => void;
     openInMap: (city: string, details?: NavigationDetails) => void;
+    openRadarBudget: (budget: number) => void;
+    clearRadarBudget: () => void;
     setRadarTrail: (trail?: OfferTrail) => void;
     setFavoriteTrail: (trail: OfferTrail) => void;
     setSectionFilters: (tab: TabId, patch: Record<string, string | undefined>) => void;
@@ -221,9 +224,23 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (JSON.stringify(filters) !== JSON.stringify(current.filters)) applyRoute({ ...current, filters }, 'push');
   }, [applyRoute]);
 
+  const openRadarBudget = useCallback((ceiling: number) => {
+    const city = routeRef.current.city;
+    const radarBudgetIntent = saveRadarBudget(city, ceiling);
+    if (!radarBudgetIntent) return;
+    runWithViewTransition('nav-forward', () => navigate('anomalies', city, { radarBudgetIntent }));
+  }, [navigate]);
+
+  const clearRadarBudget = useCallback(() => {
+    const current = routeRef.current;
+    if (current.tab !== 'anomalies' || !current.details.radarBudgetIntent) return;
+    const { radarBudgetIntent: _, ...details } = current.details;
+    applyRoute({ ...current, details }, 'replace');
+  }, [applyRoute]);
+
   const setRadarTrail = useCallback((trail?: OfferTrail) => {
     const current = routeRef.current;
-    if (current.tab === 'anomalies') applyRoute({ ...current, details: trail ? { radar: trail } : {} }, 'replace');
+    if (current.tab === 'anomalies') applyRoute({ ...current, details: { ...current.details, radar: trail } }, 'replace');
   }, [applyRoute]);
 
   const setFavoriteTrail = useCallback((trail: OfferTrail) => {
@@ -234,7 +251,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const returnToOffer = useCallback((trail: OfferTrail) => {
     runWithViewTransition('nav-forward', () => {
       setPrefillData(null);
-      navigate(trail.origin, trail.offer.city, trail.origin === 'anomalies' ? { radar: trail } : { favorites: trail }, trail.filters);
+      navigate(trail.origin, trail.offer.city, trail.origin === 'anomalies' ? { radar: trail, radarBudgetIntent: trail.radarBudgetIntent } : { favorites: trail }, trail.filters);
     });
   }, [navigate]);
 
@@ -264,6 +281,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         toggleDarkMode,
         openInCalculator,
         openInMap,
+        openRadarBudget,
+        clearRadarBudget,
         setRadarTrail,
         setFavoriteTrail,
         setSectionFilters,
@@ -290,6 +309,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       toggleDarkMode,
       openInCalculator,
       openInMap,
+      openRadarBudget,
+      clearRadarBudget,
       setRadarTrail,
       setFavoriteTrail,
       setSectionFilters,

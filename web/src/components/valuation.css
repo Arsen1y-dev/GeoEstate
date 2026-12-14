@@ -335,3 +335,51 @@
   .has-quote .price-photo { display: none; }
   .has-quote .price-range { margin-top: .55rem; }
 }
+
+.valuation-intent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem 1rem;
+  margin-bottom: var(--screen-gap);
+}
+.valuation-intent p { color: var(--secondary); font-size: .875rem; line-height: 1.4; }
+.valuation-intent-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 1fr);
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: .18rem;
+  border-radius: var(--radius-control);
+  background: var(--field);
+}
+.valuation-intent-switch label { position: relative; cursor: pointer; }
+.valuation-intent-switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.valuation-intent-switch span {
+  display: grid;
+  place-items: center;
+  min-height: 2.75rem;
+  padding-inline: .85rem;
+  border-radius: .45rem;
+  color: var(--secondary);
+  font-size: .875rem;
+  font-weight: 580;
+}
+.valuation-intent-switch input:checked + span { background: var(--selected); color: var(--ink); box-shadow: var(--shadow); }
+.valuation-intent-switch input:focus-visible + span { outline: 2px solid var(--action); outline-offset: -2px; }
+.calc-editor { display: grid; min-width: 0; align-content: start; gap: var(--screen-gap); }
+.valuation-buyer-actions { font-size: .875rem; }
+.valuation-buyer-actions[hidden] { display: none; }
+.valuation-buyer-actions .listing-import { padding-inline: var(--pad); }
+.valuation-buyer-actions .listing-import + .listing-import { border-top: 1px solid var(--line); }
+.valuation-buyer-actions .listing-import summary { min-height: 2.75rem; font-weight: 570; }
+.valuation-buyer-actions .listing-import summary:hover { color: var(--action); }
+.valuation-buyer-actions .listing-import summary svg { flex: 0 0 auto; color: var(--secondary); }
+.valuation-buyer-actions .listing-import-body { padding: .45rem 0 .85rem; min-width: 0; }
+.valuation-buyer-actions .estimate-button { min-height: 2.75rem; }
+.comparison .calc-price-editor { margin-bottom: .65rem; }
+.comparison .calc-price-editor input { max-width: 22rem; }
+.calc-price-editor label { font-weight: 550; }
+.calc-price-editor [aria-invalid=true], .valuation-buyer-actions [aria-invalid=true] { border-color: var(--warning-ink); }
+.nearby-evidence { color: var(--secondary); font-size: .8125rem; }
+.nearby-evidence strong { color: var(--ink); }
