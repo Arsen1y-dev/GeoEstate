@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from parser.config import CITIES_CONFIG, CityConfig, ParserSettings
+from parser.monitoring_index import Stamp, city_files, stamp
 from parser.details_collector import (
     DetailsCollector,
     _is_captcha_or_block,
@@ -44,8 +45,9 @@ def wait_for_yandex_captcha(driver, should_stop: Callable[[], bool] | None = Non
 def _saved_keys(raw_dir: Path, city: str) -> set[str]:
     keys: set[str] = set()
     directories = [raw_dir / city, *(raw_dir / "batches").glob(f"*/{city}")]
+    for indexed in city_files(raw_dir, city, directories).values():
+        keys.update(indexed.seen)
     names = (
-        "details.jsonl",
         "details_closed_skipped.jsonl",
         "details_out_of_region.jsonl",
     )
@@ -84,18 +86,11 @@ def _saved_file_keys(
     return frozenset(keys)
 
 
-def _prepare_city(raw_dir: Path, output: Path, city: str, limit: int) -> int:
-    seen = _saved_keys(raw_dir, city)
-    city_dir = raw_dir / city
-    queues = (city_dir / DISCOVERY_FILE, city_dir / "yandex_links.txt")
-    selected = []
-    pending = 0
-    lines = chain.from_iterable(
-        queue.read_text(encoding="utf-8").splitlines()
-        for queue in queues
-        if queue.is_file()
-    )
-    for line in lines:
+@lru_cache(maxsize=8)
+def _queue_rows(queue: Path, version: Stamp) -> tuple[tuple[str, str], ...]:
+    # Queue order matters: discovery links must precede original links.
+    rows: dict[str, str] = {}
+    for line in queue.read_text(encoding="utf-8").splitlines():
         url = line.strip()
         parts = urlsplit(url)
         if (
@@ -104,7 +99,21 @@ def _prepare_city(raw_dir: Path, output: Path, city: str, limit: int) -> int:
             or not fullmatch(r"/offer/\d+/?", parts.path)
         ):
             continue
-        key = extract_offer_key(url)
+        rows.setdefault(extract_offer_key(url), url)
+    if stamp(queue.stat()) != version:
+        raise RuntimeError(f"Queue changed while reading: {queue}")
+    return tuple(rows.items())
+
+
+def _prepare_city(raw_dir: Path, output: Path, city: str, limit: int) -> int:
+    seen = _saved_keys(raw_dir, city)
+    city_dir = raw_dir / city
+    queues = (city_dir / DISCOVERY_FILE, city_dir / "yandex_links.txt")
+    selected = []
+    pending = 0
+    for key, url in chain.from_iterable(
+        _queue_rows(queue, stamp(queue.stat())) for queue in queues if queue.is_file()
+    ):
         if key in seen:
             continue
         seen.add(key)

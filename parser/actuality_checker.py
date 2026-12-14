@@ -424,6 +424,27 @@ def _normalize_offer_record(raw: Dict[str, Any], city: str) -> Dict[str, Any]:
     return rec
 
 
+def _apply_saved_state(existing: Dict[str, Any], st: Dict[str, Any]) -> None:
+    """Merge a canonical card's observed lifecycle fields, including partial updates."""
+    st_ts = str(st.get("last_checked_at") or st.get("checked_at") or "")
+    ex_ts = str(existing.get("last_checked_at") or "")
+    if st_ts and st_ts >= ex_ts:
+        for fld in (
+            "is_closed",
+            "last_checked_at",
+            "closed_at",
+            "days_on_market",
+            "price",
+            "price_old",
+            "price_change_pct",
+            "price_per_m2",
+        ):
+            if fld in st and st[fld] is not None:
+                existing[fld] = st[fld]
+        if "is_closed" in st:
+            existing["is_closed"] = _safe_bool(st["is_closed"])
+
+
 def _load_offers_safely(
     city_raw_dir: Path, city: str, *, only_source: str | None = None
 ) -> Dict[str, Dict[str, Any]]:
@@ -493,23 +514,7 @@ def _load_offers_safely(
                 key = f"{src}:{oid}"
                 if key in offers:
                     existing = offers[key]
-                    st_ts = str(st.get("last_checked_at") or st.get("checked_at") or "")
-                    ex_ts = str(existing.get("last_checked_at") or "")
-                    if st_ts and st_ts >= ex_ts:
-                        for fld in (
-                            "is_closed",
-                            "last_checked_at",
-                            "closed_at",
-                            "days_on_market",
-                            "price",
-                            "price_old",
-                            "price_change_pct",
-                            "price_per_m2",
-                        ):
-                            if fld in st and st[fld] is not None:
-                                existing[fld] = st[fld]
-                        if "is_closed" in st:
-                            existing["is_closed"] = _safe_bool(st["is_closed"])
+                    _apply_saved_state(existing, st)
     return offers
 
 

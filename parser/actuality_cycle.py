@@ -28,6 +28,7 @@ from parser.actuality_checker import (
     _safe_float,
 )
 from parser.config import CITIES_CONFIG
+from parser.monitoring_index import Card, yandex_candidates
 from parser.schema import RealEstateOffer, parse_iso_datetime, utc_now_iso
 
 BLOCK_STATUSES = {401, 403, 429}
@@ -143,41 +144,52 @@ def run_actuality_cycle(
                 report["sources"].append({"city": city, "status": "skipped_locked"})
                 continue
 
-            offers = _load_offers_safely(city_dir, city=city, only_source=selected_source)
-            # Canonical cards win; archived batch files contribute unseen keys.
-            candidates: dict[str, dict[str, Any]] = {}
-            for rec in offers.values():
-                source = str(rec.get("source") or "yandex").strip().lower()
-                oid = str(rec.get("offer_id") or "").strip()
-                if oid:
-                    candidates[f"{city}:{source}:{oid}"] = rec
-            offers.clear()
-            extra_timestamps = {}
-            for raw in _read_extra_city_records(root, city):
-                source = str(raw.get("source") or "yandex").strip().lower()
-                if selected_source is not None and source != selected_source:
-                    continue
-                oid = str(raw.get("offer_id") or "").strip()
-                key = f"{city}:{source}:{oid}"
-                if oid and key not in candidates:
-                    candidates[key] = _normalize_offer_record(raw, city=city)
-                    extra_timestamps[key] = parse_iso_datetime(
-                        raw.get("last_checked_at") or raw.get("parsed_at")
-                    )
-            for fresh in _json_records(city_dir / "actuality_state.jsonl"):
-                source = str(fresh.get("source") or "yandex").strip().lower()
-                oid = str(fresh.get("offer_id") or "").strip()
-                key = f"{city}:{source}:{oid}"
-                if key in extra_timestamps:
-                    old_ts = extra_timestamps[key]
-                    fresh_ts = parse_iso_datetime(
-                        fresh.get("last_checked_at") or fresh.get("checked_at")
-                    )
-                    if fresh_ts is None or (old_ts is not None and fresh_ts < old_ts):
+            details = city_dir / "details.jsonl"
+            # Single-source continuous monitoring needs only closure and retry metadata
+            # until the cursor chooses its few cards. Legacy CSV/all-source mode stays intact.
+            indexed = selected_source == "yandex" and (
+                (details.is_file() and details.stat().st_size > 0)
+                or not (city_dir / "details.csv").exists()
+            )
+            refs: dict[str, Card] = {}
+            if indexed:
+                candidates, refs = yandex_candidates(root, city)
+            else:
+                offers = _load_offers_safely(city_dir, city=city, only_source=selected_source)
+                # Canonical cards win; archived batch files contribute unseen keys.
+                candidates: dict[str, dict[str, Any]] = {}
+                for rec in offers.values():
+                    source = str(rec.get("source") or "yandex").strip().lower()
+                    oid = str(rec.get("offer_id") or "").strip()
+                    if oid:
+                        candidates[f"{city}:{source}:{oid}"] = rec
+                offers.clear()
+                extra_timestamps = {}
+                for raw in _read_extra_city_records(root, city):
+                    source = str(raw.get("source") or "yandex").strip().lower()
+                    if selected_source is not None and source != selected_source:
                         continue
-                    candidates[key].update(fresh)
-                    candidates[key]["last_checked_at"] = fresh_ts.isoformat()
-                    extra_timestamps[key] = fresh_ts
+                    oid = str(raw.get("offer_id") or "").strip()
+                    key = f"{city}:{source}:{oid}"
+                    if oid and key not in candidates:
+                        candidates[key] = _normalize_offer_record(raw, city=city)
+                        extra_timestamps[key] = parse_iso_datetime(
+                            raw.get("last_checked_at") or raw.get("parsed_at")
+                        )
+                for fresh in _json_records(city_dir / "actuality_state.jsonl"):
+                    source = str(fresh.get("source") or "yandex").strip().lower()
+                    oid = str(fresh.get("offer_id") or "").strip()
+                    key = f"{city}:{source}:{oid}"
+                    if key in extra_timestamps:
+                        old_ts = extra_timestamps[key]
+                        fresh_ts = parse_iso_datetime(
+                            fresh.get("last_checked_at") or fresh.get("checked_at")
+                        )
+                        if fresh_ts is None or (old_ts is not None and fresh_ts < old_ts):
+                            continue
+                        candidates[key].update(fresh)
+                        candidates[key]["last_checked_at"] = fresh_ts.isoformat()
+                        extra_timestamps[key] = fresh_ts
             by_source: dict[str, list[tuple[str, dict[str, Any]]]] = {}
             for key, rec in candidates.items():
                 if not include_closed and _safe_bool(rec.get("is_closed")):
@@ -250,6 +262,11 @@ def run_actuality_cycle(
                 selected = retry_selected + [
                     regular[(offset + i) % len(regular)] for i in range(regular_count)
                 ]
+                if indexed:
+                    selected = [
+                        (key, refs[key].read(city, key.split(":", 2)[2], rec))
+                        for key, rec in selected
+                    ]
                 source_report = {
                     "city": city,
                     "source": source,

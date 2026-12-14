@@ -13,6 +13,7 @@ from parser.actuality_checker import (
     _CAPTCHA_HTML_MARKERS,
     _YANDEX_CLOSED_MARKERS,
     _extract_price_from_html,
+    _price_from_json_ld,
     _safe_float,
     extract_offer_key,
 )
@@ -49,6 +50,8 @@ def check_offer_page(
             """return {
               status: performance.getEntriesByType('navigation')[0]?.responseStatus,
               preview: ((document.body && document.body.innerText) || '').slice(0, 1600),
+              jsonLd: Array.from(document.querySelectorAll('script[type="application/ld+json"]'),
+                script => script.textContent || ''),
             };"""
         )
         current_url = driver.current_url
@@ -89,7 +92,11 @@ def check_offer_page(
     ) != extract_offer_key(url):
         return {**probe, "message": "Исходная карточка не открылась"}
 
-    price = _extract_price_from_html(driver.page_source)
+    # Price priority stays JSON-LD first. Most cards need no full HTML transfer
+    # or second DOM parser; malformed/absent structured data retains its fallback.
+    price = _price_from_json_ld(document.get("jsonLd") or ())
+    if price is None:
+        price = _extract_price_from_html(driver.page_source)
     if price is None and source == "cian":
         from parser.extractors.cian import CianExtractor
 

@@ -325,9 +325,11 @@ def _run_once(
             batch = RAW / "batches" / f"yandex_{run_id}"
             event["batch"] = str(batch.relative_to(ROOT))
             logger.info("Начат сбор карточек Яндекса")
+            started = monotonic()
             event["collection"] = collect_yandex_cycle(
                 RAW, batch, args.collect_per_city, should_stop=should_stop
             )
+            event["collection_seconds"] = round(monotonic() - started, 3)
             if any(row.get("captcha_stopped") for row in event["collection"]):
                 event["blocked_sources"] = ["yandex"]
                 blocked.add("yandex")
@@ -338,6 +340,7 @@ def _run_once(
     if not args.collect_only and (should_stop is None or not should_stop()):
         try:
             logger.info("Начата перепроверка актуальности")
+            started = monotonic()
             _run_actuality(
                 args.check_per_source,
                 blocked,
@@ -348,6 +351,7 @@ def _run_once(
                 retry_unknown=args.continuous,
                 city_batch_sizes=args.check_per_city,
             )
+            event["actuality_seconds"] = round(monotonic() - started, 3)
         except Exception as exc:
             failed = True
             event["actuality"] = [{"status": "failed", "error": str(exc)}]
