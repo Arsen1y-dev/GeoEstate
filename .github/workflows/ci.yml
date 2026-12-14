@@ -68,6 +68,8 @@ jobs:
           tests.test_dashboard_anomalies
       - name: Airflow data-quality and reporting fixtures
         run: python -m unittest -v tests.test_airflow_data_quality tests.test_airflow_ops_summary
+      - name: Engels market, boundary and model isolation fixtures
+        run: python -m unittest -v tests.test_engels_market tests.test_engels_native tests.test_inference_city_scope
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
