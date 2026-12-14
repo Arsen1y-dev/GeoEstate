@@ -13,11 +13,11 @@ import './market-sections.css';
 import { isSameOffer, type OfferTrail } from '../utils/dashboardRoute';
 import { useGeoEstate } from '../context/GeoEstateContext';
 import { favoritePosition, restoreFavoriteOrder, type FavoritePosition } from '../utils/favoriteOrder';
-import { compareFavoriteReview, favoriteEvidence } from '../utils/favoriteReview';
+import { compareFavoriteReview, favoriteEvidence, type FavoriteReviewAnchor } from '../utils/favoriteReview';
 import { FavoriteComparison, type CompareRow } from './FavoriteComparison';
 
 interface FavoritesProps { visible: boolean; returnTrail?: OfferTrail; onRestore: (estimate: Estimate) => void; onMap: (offer: RadarOffer) => void }
-type Observed = { state:'loading'|'ready'|'error'; byKey:Record<string,SavedOfferObservation>; failed: Set<string> };
+type Observed = { state:'loading'|'ready'; byKey:Record<string,SavedOfferObservation>; failed: Set<string> };
 const emptyObservations: Observed = { state:'ready', byKey:{}, failed: new Set<string>() };
 const MAX_COMPARE = 4;
 const UNDO_MS = 8500;
@@ -25,12 +25,13 @@ type RemovedFavorite = {
   key: string; expires: number; position: FavoritePosition; comparisonIndex: number;
 } & ({ kind:'offer'; entry:FavoriteOffer } | { kind:'estimate'; entry:FavoriteEstimate });
 
-function PriceTracking({ offer, status, item, failed }: { offer: RadarOffer; status: Observed['state']; item?: SavedOfferObservation; failed: boolean }) {
+function PriceTracking({ offer, status, item, failed, review }: { offer: RadarOffer; status: Observed['state']; item?: SavedOfferObservation; failed: boolean; review?: FavoriteReviewAnchor }) {
   if (status === 'loading') return <p className="market-note" role="status">Читаем локальные наблюдения цены…</p>;
-  if (failed || status === 'error') return <p className="market-note">Не удалось прочитать наблюдения. Сохранённая цена не изменена.</p>;
+  if (failed) return <p className="market-note">Не удалось прочитать наблюдения. Сохранённая цена не изменена.</p>;
   if (!item || item.latest_price == null || !item.price_observed_at) return <p className="market-note">В локальной истории нет подтверждённой даты цены. Сохранённая цена не изменена.</p>;
   const shownDate = radarTimestampLabel(item.price_observed_at, offer.city ?? 'moscow');
-  const withdrawnDate = item.status === 'withdrawn' && radarTimestampLabel(item.status_observed_at, offer.city ?? 'moscow');
+  const state = favoriteEvidence(item, review)?.state;
+  const withdrawnDate = state?.status === 'withdrawn' && radarTimestampLabel(state.at, offer.city ?? 'moscow');
   const savedStamp = offer.price_observed_at;
   const currentStamp = Date.parse(item.price_observed_at);
   const savedInstant = savedStamp ? Date.parse(savedStamp) : NaN;
@@ -112,10 +113,12 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
     }
     const jobs = [...cities].flatMap(([city,keys])=>Array.from({ length: Math.ceil(keys.length/50) }, (_,i)=>({city,keys:keys.slice(i*50,i*50+50)})));
     const controller = new AbortController();
-    const timer=window.setTimeout(()=>{controller.abort();setTracking({state:'error',byKey:{},failed:new Set()});},44000);
+    let disposed = false;
+    const timer = window.setTimeout(() => controller.abort(), 44000);
     setTracking({state:'loading',byKey:{},failed:new Set()});
     void Promise.allSettled(jobs.map(job=>fetchSavedOfferObservations(job.city,job.keys,controller.signal))).then(results=>{
-      if (controller.signal.aborted) return;
+      // A deadline cancels pending requests, not results from cities that already answered.
+      if (disposed) return;
       const failed=new Set<string>(); const byKey: Record<string,SavedOfferObservation>={};
       results.forEach((value,i)=>{
         const {city,keys}=jobs[i];
@@ -129,7 +132,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
       });
       setTracking({state:'ready',byKey,failed});
     }).finally(()=>window.clearTimeout(timer));
-    return ()=>{ controller.abort();window.clearTimeout(timer);};
+    return ()=>{ disposed = true; controller.abort(); window.clearTimeout(timer); };
   // Observations are fetched upon opening the view or retrying, not when
   // comparing, removing or undoing locally saved items.
   },[visible,refresh]);
@@ -140,7 +143,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
     if (visible && tracking.state === 'ready') {
       for (const { key, savedAt, offer, review } of offers) {
         const observation = tracking.byKey[key];
-        if (!favoriteEvidence(observation)) continue;
+        if (!favoriteEvidence(observation, review)) continue;
         evidence++;
         const decision = compareFavoriteReview(review, observation);
         if (!decision.anchor) continue;
@@ -254,7 +257,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
             })}
           </ul>
           <div className="favorite-changes-actions">
-            <p className="market-note">Записи остаются здесь, пока вы их не отметите. Снятие объявления не подтверждает сделку.</p>
+            <p className="market-note">Перезагрузка не отмечает изменения просмотренными. Снятие объявления не подтверждает сделку.</p>
             <button type="button" className="control-button" onClick={() => {
               reviewSummary.current?.focus({ preventScroll:true });
               saveFavoriteReviews(review.changes);
@@ -274,7 +277,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
       <div className="favorite-actions">{emptyActions('offer')}{emptyActions('estimate')}</div>
     </section> : <>
     <section className="market-section" aria-labelledby="favorite-offers-title"><div className="favorite-list-head"><h2 id="favorite-offers-title">Сохранённые объявления</h2>
-      {offers.length>0&&(tracking.failed.size>0||tracking.state==='error')&&<button type="button" className="link-action" onClick={()=>setRefresh(i=>i+1)}>Повторить чтение цен</button>}</div>
+      {offers.length>0&&tracking.failed.size>0&&<button type="button" className="link-action" onClick={()=>setRefresh(i=>i+1)}>Повторить чтение цен</button>}</div>
       {!offers.length?<div className="favorite-actions">{emptyActions('offer')}</div>:
         <ul className="favorite-list">{offers.map(entry=>{
           const { key, offer, savedAt } = entry;
@@ -284,7 +287,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
             data-city={city} ref={node => { setRow(`offer:${key}`,node); if (wasRequested) returnRow.current = node; }} tabIndex={-1}>
             <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{CITY_NAMES[city]} · {offer.rooms===0?'Студия':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p></div>
               <div><p className="market-note">Сохранённая цена предложения</p><strong>{formatRub(offer.actual_price)}</strong><p className="market-note">Сохранено {observationDate(savedAt)}</p></div></div>
-            <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)}/>
+            <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
             <div className="favorite-actions">{rowCheckbox(`offer:${key}`,offer.address)}
               {mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
               {link&&<a href={link} target="_blank" rel="noopener noreferrer" className="link-action">На площадку <ArrowUpRight size={15}/></a>}

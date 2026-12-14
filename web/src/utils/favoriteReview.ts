@@ -23,13 +23,18 @@ export function validReviewAnchor(value?: FavoriteReviewAnchor): FavoriteReviewA
   return !price || priced ? value : { state: value.state };
 }
 
-export function favoriteEvidence(item?: SavedOfferObservation): FavoriteReviewAnchor | undefined {
+export function favoriteEvidence(item?: SavedOfferObservation, saved?: FavoriteReviewAnchor): FavoriteReviewAnchor | undefined {
   if (!item || (item.status !== 'observed' && item.status !== 'withdrawn')) return;
   const price = validPrice(item.latest_price) && validStamp(item.price_observed_at)
     ? { amount: item.latest_price, at: item.price_observed_at } : undefined;
   // Old API can prove an observation from the price's own date, never a withdrawal from a recheck date alone.
   const at = item.status_observed_at ?? (item.status === 'observed' ? price?.at : undefined);
   if (!validStamp(at) || (price && Date.parse(price.at) > Date.parse(at))) return;
+  const prior = validReviewAnchor(saved);
+  if (prior) {
+    const delta = Date.parse(at) - Date.parse(prior.state.at);
+    if (delta < 0 || delta === 0 && item.status !== prior.state.status) return;
+  }
   return { state: { status: item.status, at }, price };
 }
 
@@ -45,7 +50,7 @@ export function mergeReviewAnchor(value: FavoriteReviewAnchor | undefined, incom
 
 export function compareFavoriteReview(saved: FavoriteReviewAnchor | undefined, item: SavedOfferObservation | undefined):
   { anchor?: FavoriteReviewAnchor; change?: FavoriteChange; initial?: boolean } {
-  const prior = validReviewAnchor(saved), incoming = favoriteEvidence(item);
+  const prior = validReviewAnchor(saved), incoming = favoriteEvidence(item, prior);
   if (!incoming) return {};
   const anchor = mergeReviewAnchor(prior, incoming);
   if (prior === anchor) return {};

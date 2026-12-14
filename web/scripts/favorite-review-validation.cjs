@@ -8,7 +8,7 @@ if (!['127.0.0.1','localhost','[::1]'].includes(base.hostname)) throw new Error(
 const real = process.env.REAL_LOCAL === '1', engine = process.env.BROWSER_ENGINE || 'chromium';
 const key = 'geoestate-favorite-offers-v1';
 const stamp = day => `2026-12-${String(day).padStart(2,'0')}T10:00:00Z`;
-const titles = ['Филёвская', 'Снятый', 'Неизвестный', 'Отсутствующий', 'Старый', 'Совпавший', 'Без даты снятия', 'Дубликат', 'Рост'];
+const titles = ['Филёвская', 'Снятый', 'Неизвестный', 'Отсутствующий', 'Старый', 'Совпавший', 'Без даты снятия', 'Дубликат', 'Рост', 'Будущее'];
 const exactId = '2507808004114917943';
 const makeRow = (id, name, city='moscow') => ({
   offer_id:String(id), source:'yandex', city, address:name, rooms:2, area_total:43, actual_price:7_500_000,
@@ -43,18 +43,21 @@ const safeSnapshot = async (page, name, width) => {
           requests.push(url);
           if (real) return route.continue();
           const city=url.searchParams.get('city');
+          if (city === 'spb' && epoch === 4) return; // Hold the request until the browser's shared deadline cancels it.
           if (city === 'spb' && epoch === 1) return route.fulfill({status:503,json:{detail:'Нет данных'}});
           if (city === 'spb') return route.fulfill({json:{city,items:[dateRecord(501,6)]}});
           const old=fixtures.filter(row=>row.city===city).map(row=>dateRecord(row.offer_id,6));
           if (!epoch) return route.fulfill({json:{city,items:old}});
           const record = [
             dateRecord(501,epoch>2?12:9,epoch>2?6_200_000:6_400_000),
-            {...dateRecord(502,epoch>1?12:10,null,'withdrawn'),price_observed_at:null},
+            {...dateRecord(502,epoch>1?12:10,null,'withdrawn'),latest_price:7_500_000,price_observed_at:stamp(6)},
             {...dateRecord(503,10,5_000_000,'unknown'),status_observed_at:null},
-            dateRecord(505,4,5_000_000), dateRecord(506,6,5_000_000),
+            { ...dateRecord(505,4,5_000_000,'withdrawn'), price_observed_at:stamp(3) },
+            { ...dateRecord(506,6,5_000_000,'withdrawn'), price_observed_at:stamp(5) },
             {...dateRecord(507,10,null,'withdrawn'),status_observed_at:undefined,price_observed_at:null},
             dateRecord(508,8,5_800_000), dateRecord(508,8,5_000_000),
             dateRecord(509,epoch>2?12:9,epoch>2?7_900_000:8_000_000),
+            { ...dateRecord(510,12,5_000_000,'withdrawn'),status_observed_at:'2999-12-01T10:00:00Z' },
           ];
           return route.fulfill({json:{city,items:record.filter(row=>url.searchParams.getAll('offers').includes('yandex:'+row.offer_id))}});
         });
@@ -67,6 +70,8 @@ const safeSnapshot = async (page, name, width) => {
         const exactPage = new URL('?section=favorites&city=moscow', base).href;
         const fit=()=>page.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth);
         await page.addInitScript(({key,fixtures})=>{
+          const timer = window.setTimeout.bind(window);
+          window.setTimeout = (run, delay, ...args) => timer(run, delay === 44000 && sessionStorage.getItem('test-batch-timeout') ? 750 : delay, ...args);
           if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify(fixtures.map(offer=>({
             key:`${offer.city}:${offer.source}:${offer.offer_id}`, savedAt:100, offer,
           }))));
@@ -102,7 +107,12 @@ const safeSnapshot = async (page, name, width) => {
         assert(changed.some(text=>/Филёвская.*Цена снизилась:.*7\s500\s000.*6\s400\s000.*Наблюдение \d/ms.test(text)));
         if (!real) {
           assert(changed.some(text=>/Снятый.*Есть запись о снятии.*Наблюдение 10 дек/ms.test(text)));
-          assert(!changed.some(text=>/(Старый|Отсутствующий|Неизвестный|Совпавший|Без даты снятия|Дубликат|Рост|Петербург)/.test(text)));
+          assert(!changed.some(text=>/(Старый|Отсутствующий|Неизвестный|Совпавший|Без даты снятия|Дубликат|Рост|Петербург|Будущее)/.test(text)));
+          for (const title of ['Старый','Совпавший','Без даты снятия','Будущее']) {
+            const card = page.getByTestId('favorite-offer').filter({hasText:title});
+            assert.equal(await card.getByText('Снятие отмечено',{exact:false}).count(),0);
+          }
+          assert.match(await page.getByTestId('favorite-offer').filter({hasText:'Снятый'}).innerText(),/Снятие отмечено 10 дек/);
           const current=await read();
           assert.equal(current.find(entry=>entry.key==='moscow:yandex:509').review.price.amount,8_000_000);
           assert.equal(current.find(entry=>entry.key==='spb:yandex:501').review.price.amount,7_500_000);
@@ -153,6 +163,13 @@ const safeSnapshot = async (page, name, width) => {
           assert(next.some(text=>/Филёвская.*6\s400\s000.*6\s200\s000/.test(text)));
           assert(next.some(text=>/Рост.*8\s000\s000.*7\s900\s000/.test(text)));
           assert(!next.some(text=>/Снятый/.test(text)));
+          epoch=4;
+          await page.evaluate(()=>sessionStorage.setItem('test-batch-timeout','1'));
+          await page.reload(); await summary.click();
+          await list.getByRole('button',{name:/Филёвская/}).waitFor();
+          await page.getByRole('button',{name:'Повторить чтение цен'}).waitFor();
+          assert.equal(await list.getByRole('listitem').count(),2);
+          assert.match(await page.getByTestId('favorite-offer').filter({hasText:'Петербург'}).innerText(),/Не удалось прочитать наблюдения/);
         }
         assert.deepEqual(errors,[]);
         assert.deepEqual(writes,[]);

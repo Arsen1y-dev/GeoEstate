@@ -31,6 +31,9 @@ test('date and price must be newer and compatible; stale or same-time contradict
 test('withdrawal requires the specific status event date and does not repeat after review', () => {
   const close = { ...row(9,null,'withdrawn'), price_observed_at:null };
   assert.deepEqual(compareFavoriteReview(first,{...close,status_observed_at:undefined}),{});
+  assert.equal(favoriteEvidence({...close,status_observed_at:t(4)},first),undefined);
+  assert.equal(favoriteEvidence({...close,status_observed_at:t(6)},first),undefined);
+  assert.equal(favoriteEvidence(close,first).state.status,'withdrawn');
   const decision = compareFavoriteReview(first,close);
   assert.deepEqual(decision.change,{kind:'withdrawn',at:t(9)});
   assert.equal(compareFavoriteReview(decision.anchor,{...close,status_observed_at:t(10)}).change,undefined);
