@@ -7,6 +7,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
@@ -23,7 +24,10 @@ from parser.details_collector import (
     extract_offer_key,
 )
 
-DISCOVERY_FILE = "yandex_monitoring_links.txt"
+from parser.yandex_queue_discovery import MAX_NEW, QUEUE as DISCOVERY_FILE, _discover
+
+_queue_attempts: dict[str, float] = {}
+MIN_REFILL_SECONDS = 3600
 logger = logging.getLogger(__name__)
 
 
@@ -150,39 +154,35 @@ def create_standard_driver():
     return driver
 
 
+def _refill_interval() -> int:
+    try:
+        return max(MIN_REFILL_SECONDS, int(os.environ.get("GEOESTATE_LINK_REFILL_SECONDS", "")))
+    except ValueError:
+        return MIN_REFILL_SECONDS
+
+
 def _refresh_queue(
     city: CityConfig, queue: Path, should_stop: Callable[[], bool] | None = None
-) -> bool:
-    """Fetch one public listing page when the saved detailed-card queue is empty."""
-    origin = "https://realty.yandex.ru"
-    url = city.base_urls[0].rstrip("/").rsplit("/", 1)[0] + "/"
-    with create_standard_driver() as driver:
-        driver.get(url)
-        wait_for_yandex_captcha(driver, should_stop)
-        status = driver.execute_script(
-            "return performance.getEntriesByType('navigation')[0]?.responseStatus;"
-        )
-        if status in {401, 403, 429} or _is_captcha_or_block(driver, "yandex"):
-            return True
-        if urlsplit(driver.current_url).netloc != "realty.yandex.ru":
-            queue.touch()
-            return False
-        paths = driver.execute_script(
-            """return Array.from(document.querySelectorAll('a[href]'), link => new URL(link.href))
-              .filter(url => url.origin === location.origin)
-              .map(url => url.pathname);"""
-        )
-    previous = queue.read_text(encoding="utf-8").splitlines() if queue.exists() else []
-    links = dict.fromkeys(
-        [
-            *previous,
-            *(origin + path for path in paths if fullmatch(r"/offer/\d+/?", path)),
-        ]
-    )
-    temp = queue.with_suffix(".tmp")
-    temp.write_text("".join(f"{link}\n" for link in links), encoding="utf-8")
-    temp.replace(queue)
-    return False
+) -> dict:
+    """One bounded discovery page; neither retries nor removes existing entries."""
+    from selenium.common.exceptions import WebDriverException
+    from parser.run_monitoring import INTERACTIVE_CHECK_INTERVAL
+
+    attempt = _queue_attempts[city.slug] = time()
+    result = None
+    try:
+        with create_standard_driver() as driver:
+            sleep(INTERACTIVE_CHECK_INTERVAL)
+            result = _discover(driver, queue.parent.parent, city.slug, MAX_NEW, _saved_keys, should_stop)
+    except (OSError, RuntimeError, ValueError, WebDriverException) as exc:
+        # Keep a verified block if closing the browser was unsuccessful.
+        if result is None:
+            result = {"city": city.slug, "status": "temporary_error", "new": 0, "error_type": type(exc).__name__}
+        else:
+            result["browser_cleanup_failed"] = True
+    outcome = {**result, "attempted_at": datetime.fromtimestamp(attempt, timezone.utc).isoformat()}
+    logger.info("Каталог Яндекса: %s", json.dumps(outcome, ensure_ascii=False))
+    return outcome
 
 
 class _ScheduledCollector(DetailsCollector):
@@ -203,9 +203,12 @@ def collect_yandex_cycle(
     batch_dir: Path,
     limit: int = 25,
     should_stop: Callable[[], bool] | None = None,
+    last_discovery: dict[str, float] | None = None,
 ) -> list[dict]:
     results = []
     blocked = False
+    latest = last_discovery or {}
+    interval = _refill_interval()
     for city, config in CITIES_CONFIG.items():
         if should_stop is not None and should_stop():
             break
@@ -215,17 +218,27 @@ def collect_yandex_cycle(
             continue
         pending = _prepare_city(raw_dir, batch_dir / city, city, limit)
         discovery = raw_dir / city / DISCOVERY_FILE
+        try:
+            last_success = discovery.stat().st_mtime
+        except FileNotFoundError:
+            last_success = 0
         if (
-            not pending
+            pending <= min(MAX_NEW, limit * 2)
             and should_stop is not None
             and not should_stop()
-            and (not discovery.exists() or time() - discovery.stat().st_mtime >= 3600)
+            and time() - max(_queue_attempts.get(city, 0), latest.get(city, 0), last_success) >= interval
         ):
-            if _refresh_queue(config, discovery, should_stop):
+            outcome = _refresh_queue(config, discovery, should_stop)
+            result["link_discovery"] = outcome
+            if outcome["status"] == "blocked":
                 results.append({**result, "status": "blocked", "captcha_stopped": True})
                 blocked = True
                 continue
-            pending = _prepare_city(raw_dir, batch_dir / city, city, limit)
+            if outcome.get("browser_cleanup_failed"):
+                results.append({**result, "status": "browser_cleanup_failed"})
+                break
+            if outcome["new"]:
+                pending = _prepare_city(raw_dir, batch_dir / city, city, limit)
         result["pending_before"] = pending
         if not pending:
             results.append({**result, "status": "empty_queue"})

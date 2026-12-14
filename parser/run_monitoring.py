@@ -50,7 +50,7 @@ def _append(event: dict) -> None:
     print(line, end="", flush=True)
 
 
-def _recent_blocks(now: datetime) -> set[str]:
+def _recent_blocks(now: datetime, link_attempts: dict[str, float] | None = None) -> set[str]:
     path = MONITORING / "runs.jsonl"
     if not path.exists():
         return set()
@@ -68,15 +68,44 @@ def _recent_blocks(now: datetime) -> set[str]:
         for line in file:
             try:
                 event = json.loads(line)
-            except json.JSONDecodeError:
+                finished_at = datetime.fromisoformat(event["finished_at"])
+            except (ValueError, KeyError, TypeError):
                 continue
-            finished_at = datetime.fromisoformat(event["finished_at"])
+            if finished_at.tzinfo is None:
+                continue
+            if link_attempts is not None:
+                _read_discovery_attempts(event, finished_at, link_attempts)
             if now - finished_at < BLOCK_COOLDOWN:
                 sources = set(event.get("blocked_sources", []))
                 if confirmed_at and finished_at < confirmed_at:
                     sources.discard("yandex")
                 blocked.update(sources)
     return blocked
+
+
+def _read_discovery_attempts(event: dict, finished: datetime, attempts: dict[str, float]) -> None:
+    """Recover known catalog attempts without replaying requests after a restart."""
+    pilot = event.get("kind") == "link_discovery"
+    rows = event.get("discovery")
+    if not pilot:
+        collection = event.get("collection")
+        rows = [row.get("link_discovery") for row in collection if isinstance(row, dict)] if isinstance(collection, list) else []
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if not isinstance(row, dict) or row.get("city") not in CHECK_CITIES:
+            continue
+        try:
+            at = datetime.fromisoformat(row["attempted_at"])
+        except KeyError:
+            if not pilot or row.get("status") not in {"ok", "no_confirmed_cards", "blocked", "unavailable", "failed"}:
+                continue
+            at = finished  # Older one-shot output did not record per-city times.
+        except (TypeError, ValueError):
+            continue
+        if at.tzinfo is not None and at <= finished:
+            city = row["city"]
+            attempts[city] = max(attempts.get(city, 0), at.timestamp())
 
 
 def _write_csv_summary() -> None:
@@ -313,7 +342,9 @@ def _run_once(
     start = datetime.now(timezone.utc)
     run_id = start.strftime("%Y%m%dT%H%M%SZ")
     event: dict = {"run": run_id, "started_at": start.isoformat()}
-    blocked = _recent_blocks(start)
+    link_attempts: dict[str, float] = {}
+    blocked = _recent_blocks(start, link_attempts)
+    browser_cleanup_failed = False
     try:
         if args.actuality_only or (should_stop is not None and should_stop()):
             pass
@@ -327,9 +358,13 @@ def _run_once(
             logger.info("Начат сбор карточек Яндекса")
             started = monotonic()
             event["collection"] = collect_yandex_cycle(
-                RAW, batch, args.collect_per_city, should_stop=should_stop
+                RAW, batch, args.collect_per_city, should_stop=should_stop, last_discovery=link_attempts
             )
             event["collection_seconds"] = round(monotonic() - started, 3)
+            browser_cleanup_failed = any(row.get("link_discovery", {}).get("browser_cleanup_failed")
+                                         for row in event["collection"])
+            if browser_cleanup_failed:
+                failed = True
             if any(row.get("captcha_stopped") for row in event["collection"]):
                 event["blocked_sources"] = ["yandex"]
                 blocked.add("yandex")
@@ -337,7 +372,9 @@ def _run_once(
         failed = True
         event["collection"] = {"status": "failed", "error": str(exc)}
         logger.exception("Collection failed")
-    if not args.collect_only and (should_stop is None or not should_stop()):
+    if browser_cleanup_failed:
+        event["actuality"] = [{"status": "deferred_browser_cleanup"}]
+    elif not args.collect_only and (should_stop is None or not should_stop()):
         try:
             logger.info("Начата перепроверка актуальности")
             started = monotonic()
