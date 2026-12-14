@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { MarketAnalyticsResult } from '../types';
-import { formatNum } from '../utils/format';
+import { formatDecimal, formatNum } from '../utils/format';
 import { radarDayLabel } from '../utils/radar';
 import { CITY_NAMES } from '../utils/marketSections';
 import { DAY_MS, trendCalendar, trendDay, trendDayMs, trendHasPrice, trendSegments } from '../utils/marketTrend';
@@ -45,6 +45,9 @@ export function MarketTrend({ data, minDailySample = 3 }: { data: MarketAnalytic
   const x = (day: number) => start === end ? (left + right) / 2 : left + (right-left)*(day-start)/(end-start);
   const y = (price: number) => bottom - (bottom-top)*(price-lower)/(upper-lower);
   const levels = [upper, (upper+lower)/2, lower];
+  const wholeThousands = levels.map(value => formatNum(value / 1000));
+  const axisLabels = new Set(wholeThousands).size === levels.length
+    ? wholeThousands : levels.map(value => formatDecimal(value / 1000));
   const chooseFromPointer = (event: MouseEvent<HTMLDivElement> | PointerEvent<HTMLDivElement>) => {
     const exact = event.target instanceof Element ? event.target.closest('circle[data-day]')?.getAttribute('data-day') : null;
     const exactTime = exact ? trendDayMs(exact) : NaN;
@@ -65,14 +68,16 @@ export function MarketTrend({ data, minDailySample = 3 }: { data: MarketAnalytic
     setChosen(start + Math.round((end - start)/DAY_MS * ratio) * DAY_MS);
   };
   return <div className="price-trend">
-    <div className="price-trend-coverage">
+    <div className="price-trend-coverage" data-single-city={cities.length === 1 || undefined}>
       {cities.map(city => <div key={city.city} className="price-trend-city">
         <b><i style={{ background: CITY_COLORS[city.city] }} />{CITY_NAMES[city.city] ?? city.city}</b>
         <span>{city.available ? `${city.segments.reduce((count, segment) => count + segment.length, 0)}/${data.period} дней с медианой · ${formatNum(city.price_observations)} наблюд.` : 'Нет выгрузки'}</span>
       </div>)}
     </div>
+    {data.observation_scope === 'historical_only' && points.length === 1 &&
+      <p className="market-note">Медиана есть только за один день. Этого недостаточно, чтобы определить тренд.</p>}
     <div className="price-trend-body">
-      <div className="price-trend-y" aria-hidden="true">{levels.map(value => <span key={value}>{formatNum(value/1000)} тыс.</span>)}</div>
+      <div className="price-trend-y" aria-hidden="true">{levels.map((value, i) => <span key={value}>{axisLabels[i]} тыс.</span>)}</div>
       <div className="price-trend-canvas" ref={canvas} role="group" tabIndex={0} aria-label="Выбрать день на графике цены"
         aria-describedby="price-trend-instructions"
         onClick={chooseFromPointer} onPointerMove={event => { if (event.pointerType === 'mouse') chooseFromPointer(event); }}

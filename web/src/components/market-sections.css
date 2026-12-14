@@ -119,6 +119,7 @@
 .market-trend-dates { margin-block: .3rem .55rem; }
 .price-trend { width: min(100%, 70rem); font-variant-numeric: tabular-nums; }
 .price-trend-coverage { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .35rem .65rem; margin-block: .48rem .6rem; }
+.price-trend-coverage[data-single-city] { grid-template-columns: minmax(0,1fr); }
 .price-trend-city { min-width: 0; color: var(--secondary); font-size: .79rem; line-height: 1.35; }
 .price-trend-city b { display: flex; align-items: center; gap: .35rem; color: var(--ink); margin-bottom: .12rem; }
 .price-trend-city i { width: .56rem; height: .56rem; border-radius: 50%; flex: 0 0 auto; }
