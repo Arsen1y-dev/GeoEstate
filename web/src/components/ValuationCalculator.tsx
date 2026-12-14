@@ -269,7 +269,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
     if (sameCity) return;
     const outgoing = cityId(formData.city);
     if (outgoing) {
-      // Only carry the last visible calculation/snapshot for each of the three cities.
+      // Only carry the last visible calculation/snapshot for each city.
       // Manual drafts are stored separately and an imported offer never overwrites one.
       if (result || radarEstimate) cityValuations.current.set(outgoing, {
         input: formData, label: locationLabel, query: locationQuery, price: listingPrice, hasPoint: hasConfirmedPoint,
@@ -489,6 +489,10 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   function fillSampleDescription() {
     setFormData({ ...formData, description: 'Панорамные окна выходят на набережную. У спальни отдельный санузел и гардеробная. Дизайнерский ремонт. В доме есть консьерж. Один собственник, прямая продажа.' });
   }
+
+  // The selector updates before the city-specific draft is restored. Never
+  // mount a new city's form with the previous city's address, area or price.
+  if (!sameCity) return <div className="workspace-width screen" role="status">Открываем параметры квартиры…</div>;
 
   const recent = history.filter(item => item.input.city === selectedCity);
   const observed = observationDate(listingReference?.observedAt);

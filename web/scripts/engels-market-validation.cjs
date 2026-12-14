@@ -239,8 +239,17 @@ async function checkBaseMap(page) {
         await page.getByRole('listbox').getByRole('option').filter({hasText:foreign}).click();
         await page.locator('#calc-area').fill('59');
         assert(await page.getByRole('button',{name:'Оценить квартиру',exact:true}).isEnabled());
+        await page.evaluate(()=>{
+          window.foreignDraft=false;
+          const observer=new MutationObserver(()=>{
+            const area=document.querySelector('#calc-area');
+            if (document.querySelector('#city-selector')?.value==='engels' && area?.getClientRects().length && area.value==='59') window.foreignDraft=true;
+          });
+          observer.observe(document.querySelector('main'),{childList:true,subtree:true,attributes:true});
+        });
         await choose(page,'engels'); await noForecast(page).waitFor();
-        assert.equal(await page.locator('#calc-area').inputValue(),'');
+        assert.equal(await page.locator('#calc-area:visible').inputValue(),'');
+        assert.equal(await page.evaluate(()=>window.foreignDraft),false);
         const marker=calls.length;
         await loc.fill('Тестовая 9');
         await page.getByRole('listbox').getByRole('option').filter({hasText:a}).click();
