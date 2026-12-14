@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import math
 from collections import defaultdict
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import date, timedelta, timezone
 from pathlib import Path
@@ -22,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2] / 'data'
 router = APIRouter(prefix='/api/v1/market-analytics', tags=['Market analytics'])
 _cache = {}
 _locks = {city: Lock() for city in BBOX}
+MAX_APPEND_BYTES = 1024 * 1024
 BUCKETS = (0, 3e6, 6e6, 10e6, 20e6, 40e6, math.inf)
 FIELDS = {'source','offer_id','area_total','is_share','latitude','longitude','first_seen_at','parsed_at',
           'last_checked_at','closed_at','is_closed','price'}
@@ -90,15 +94,29 @@ class MarketAnalytics:
                 current.observe(observed, _number(row.get('price'), 1, 1e11), state)
         for path in logs:
             for row in _events(path):
-                key = _identity(row)
-                if key not in self.offers or (row.get('city') and row['city'] != city):
-                    continue
-                stamp = _canonical(row.get('last_checked_at') or row.get('checked_at'))
-                state = _status(row.get('is_closed'))
-                if state == 'withdrawn':
-                    stamp = stamp or _canonical(row.get('closed_at'))
-                price = _number(row.get('price'), 1, 1e11) if state == 'observed' else None
-                self.offers[key].observe(stamp, price, state)
+                self._observe_log(row)
+        self._refresh_dates()
+
+    def _observe_log(self, row, copied=None):
+        key = _identity(row)
+        if key not in self.offers or (row.get('city') and row['city'] != self.city):
+            return
+        stamp = _canonical(row.get('last_checked_at') or row.get('checked_at'))
+        state = _status(row.get('is_closed'))
+        if state == 'withdrawn':
+            stamp = stamp or _canonical(row.get('closed_at'))
+        price = _number(row.get('price'), 1, 1e11) if state == 'observed' else None
+        current = self.offers[key]
+        if copied is not None and key not in copied:
+            # Previously published indexes remain unchanged for in-flight readers,
+            # including the district endpoint, which also reads this index.
+            current = self.offers[key] = Offer(
+                current.area, current.cell, current.captured, current.first,
+                current.events.copy(), current.conflicts.copy())
+            copied.add(key)
+        current.observe(stamp, price, state)
+
+    def _refresh_dates(self):
         self.first_day, self.last_day = None, None
         self.cached = {}
         for row in self.offers.values():
@@ -109,7 +127,7 @@ class MarketAnalytics:
             if first and (last is None or first > last):
                 last = first
             if first and last:
-                first, last = _market_day(first, city), _market_day(last, city)
+                first, last = _market_day(first, self.city), _market_day(last, self.city)
                 if self.first_day is None or first < self.first_day:
                     self.first_day = first
                 if self.last_day is None or last > self.last_day:
@@ -117,8 +135,9 @@ class MarketAnalytics:
 
     def aggregate(self, start: date, end: date):
         key = start, end
-        if key in self.cached:
-            return self.cached[key]
+        cached = self.cached.get(key)
+        if cached is not None:
+            return cached
         samples = defaultdict(list)
         seen_days = set()
         appeared_on, withdrawn_on = defaultdict(int), defaultdict(int)
@@ -200,23 +219,108 @@ class MarketAnalytics:
         return stats, details
 
 
+def _checkpoint(path, signature):
+    """Use a digest rather than assuming any file growth is an append."""
+    if signature is None or not path.is_file():
+        return None
+    size = signature[2]
+    with path.open('rb') as stream:
+        if size:
+            stream.seek(size - 1)
+            if stream.read(1) != b'\n':
+                return None  # An unterminated line may later be completed.
+            stream.seek(0)
+        return hashlib.file_digest(stream, 'sha256').digest()
+
+
+def _log_tail(path, old, new, checkpoint):
+    if old is None or new is None or checkpoint is None or old[:2] != new[:2] or not path.is_file():
+        return None
+    remaining = old[2]
+    growth = new[2] - remaining
+    if not 0 < growth <= MAX_APPEND_BYTES:
+        return None
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        while remaining:
+            part = stream.read(min(remaining, 256 * 1024))
+            if not part:
+                return None
+            remaining -= len(part)
+            digest.update(part)
+        if digest.digest() != checkpoint:
+            return None
+        data = stream.read(growth + 1)
+    if len(data) != growth or not data.endswith(b'\n') or b'\r' in data:
+        return None
+    # Match _events(): strict UTF-8, omit malformed JSON and other JSON values.
+    rows = []
+    for line in data.decode('utf-8').split('\n'):
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    digest.update(data)
+    return rows, digest.digest()
+
+
+def _advance(previous, logs, signature):
+    old_signatures, old, saved = previous
+    if old_signatures[0] != signature[0]:
+        return None  # New collection: metadata and admitted offer IDs may change.
+    checkpoints, tails = [], []
+    for path, before, now, digest in zip(logs, old_signatures[1:], signature[1:], saved):
+        if before != now:
+            result = _log_tail(path, before, now, digest)
+            if result is None:
+                return None
+            rows, digest = result
+            tails.extend(rows)
+        checkpoints.append(digest)
+    value = copy(old)
+    value.offers = old.offers.copy()
+    copied = set()
+    # observe() takes the earliest date and tombstones conflicting states or
+    # prices at a timestamp, independent of order across the four logs.
+    for row in tails:
+        value._observe_log(row, copied)
+    value._refresh_dates()  # A conflicting observation can move the end day back.
+    return value, tuple(checkpoints)
+
+
 def _load(city):
     collection = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
                  for filename in ('price_history.jsonl','actuality_state.jsonl'))
-    try:
-        signature = tuple(_signature(path) for path in (collection, *logs))
-        if signature[0] is None:
-            return None
-        with _locks[city]:
-            previous = _cache.get(city)
-            if previous and previous[0] == signature:
-                return previous[1]
-            value = MarketAnalytics(city, collection, logs)
-            _cache[city] = (signature, value)
-            return value
-    except (OSError, UnicodeError, csv.Error):
-        return None
+    paths = (collection, *logs)
+    with _locks[city]:
+        for _attempt in range(2):
+            try:
+                signature = tuple(_signature(path) for path in paths)
+                if signature[0] is None:
+                    return None
+                previous = _cache.get(city)
+                if previous and previous[0] == signature:
+                    return previous[1]
+                updated = _advance(previous, logs, signature) if previous else None
+                if updated:
+                    value, checkpoints = updated
+                else:
+                    value = MarketAnalytics(city, collection, logs)
+                    checkpoints = tuple(_checkpoint(p, sig) for p, sig in zip(logs, signature[1:]))
+                if signature != tuple(_signature(path) for path in paths):
+                    continue  # Do not publish a prefix or CSV from a different epoch.
+                _cache[city] = (signature, value, checkpoints)
+                return value
+            except FileNotFoundError:
+                continue  # A source was removed/replaced during the read.
+            except (OSError, UnicodeError, csv.Error):
+                return None
+    return None
 
 
 @router.get('')

@@ -87,3 +87,98 @@ class MarketAnalyticsTests(TestCase):
         self.assertIsNone(moscow['methods'][0]['rmse']);self.assertIsNone(moscow['period_start'])
         self.assertFalse(spb['available']);self.assertFalse(saratov['available'])
         self.market(expected=503)
+
+    def log(self, folder='raw', filename='actuality_state.jsonl'):
+        path = self.data / folder / 'moscow' / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def append(self, path, *rows):
+        with path.open('a', encoding='utf-8') as stream:
+            for offer, price, closed, day in rows:
+                stream.write(json.dumps(dict(city='moscow', source='yandex', offer_id=str(offer),
+                    checked_at=f'2026-12-{day:02d}T12:00:00Z', price=price, is_closed=closed)) + '\n')
+
+    def baseline(self):
+        self.entries('moscow', [('yandex', i, 50, 0, 55.74, 37.48, '',
+            '2026-12-01T10:00:00Z', '', '', 0, price) for i, price in ((1, 8e6), (2, 9e6), (3, 10e6))])
+        raw, prices = self.log(), self.log('processed', 'price_history.jsonl')
+        self.append(raw, (1, 7e6, False, 4), (2, None, True, 6), (3, 10e6, False, 9))
+        self.append(prices, (1, 8e6, False, 3), (2, 9e6, False, 3))
+        return raw, prices
+
+    def body(self, days=30):
+        response = self.client.get('/api/v1/market-analytics', params={'city':'moscow','period':days})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.content
+
+    def test_append_tails_are_exact_without_mutating_previous_published_index(self):
+        raw, prices = self.baseline()
+        self.body()
+        original = analytics._load('moscow')
+        before = {key: obj.events.copy() for key, obj in original.offers.items()}
+        # Earlier log can conflict with later log (latest day rolls back).
+        self.append(prices, (3, 9e6, False, 9), (1, 7e6, False, 4), (2, 7e6, False, 5))
+        self.append(raw, (1, 6e6, False, 8), (2, None, None, 9))
+        with patch.object(analytics, 'MarketAnalytics', side_effect=AssertionError('reparsed CSV')):
+            fast = [self.body(n) for n in (7, 30, 90)]
+        updated = analytics._load('moscow')
+        self.assertIsNot(updated, original)
+        self.assertEqual(before, {key: obj.events for key, obj in original.offers.items()})
+        self.assertEqual(json.loads(fast[0])['end'], '2026-12-08')
+        analytics._cache.clear()
+        self.assertEqual(fast, [self.body(n) for n in (7, 30, 90)])
+
+    def test_truncate_replace_and_rewrite_plus_append_do_not_reuse_prior_state(self):
+        raw, _ = self.baseline()
+        self.body()
+        constructor = analytics.MarketAnalytics
+        with patch.object(analytics, 'MarketAnalytics', wraps=constructor) as full:
+            # Inode unchanged and larger, but previous bytes changed.
+            raw.write_bytes(raw.read_bytes().replace(b'7000000', b'6000000'))
+            self.append(raw, (2, None, True, 8))
+            self.body()
+            self.assertEqual(full.call_count, 1)
+            raw.write_bytes(b'')
+            self.body()
+            self.assertEqual(full.call_count, 2)
+            fresh = raw.with_suffix('.tmp')
+            self.append(fresh, (2, 9e6, False, 11))
+            fresh.replace(raw)
+            self.assertEqual(json.loads(self.body())['end'], '2026-12-11')
+            self.assertEqual(full.call_count, 3)
+
+    def test_partial_tail_and_new_collection_require_replay(self):
+        raw, _ = self.baseline()
+        self.body()
+        with raw.open('ab') as stream:
+            stream.write(b'{"source":"yandex","offer_id":"1",')
+        self.body()  # No appended complete event.
+        with raw.open('ab') as stream:
+            stream.write(b'"checked_at":"2026-12-13T10:00:00Z","is_closed":false,"price":7000000}\n')
+        self.assertEqual(json.loads(self.body())['end'], '2026-12-13')
+        self.entries('moscow', [('yandex', 2, 50, 0, 55.74, 37.48, '',
+            '2026-12-02T10:00:00Z', '', '', 0, 8e6)])
+        self.assertEqual(json.loads(self.body())['end'], '2026-12-06')
+
+    def test_mid_read_changes_retry_without_publishing_partial_update(self):
+        raw, _ = self.baseline()
+        self.body()
+        self.append(raw, (3, 11e6, False, 11))
+        implementation = analytics._log_tail
+        calls = 0
+
+        def race(*args):
+            nonlocal calls
+            calls += 1
+            result = implementation(*args)
+            if calls == 1:
+                self.append(raw, (3, 12e6, False, 12))
+            return result
+
+        with patch.object(analytics, '_log_tail', side_effect=race):
+            current = self.body()
+        self.assertEqual(calls, 2)
+        self.assertEqual(json.loads(current)['end'], '2026-12-12')
+        analytics._cache.clear()
+        self.assertEqual(current, self.body())
