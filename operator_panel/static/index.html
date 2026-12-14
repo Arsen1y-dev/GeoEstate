@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Панель оператора · GeoEstate</title>
+  <link rel="icon" href="/operator.svg">
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">К сводке</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div class="brand"><img src="/operator.svg" alt="" width="26" height="26"><strong>GeoEstate</strong><span>Оператор</span></div>
+      <span class="private"><i aria-hidden="true"></i> Только чтение</span>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <div class="page-head">
+      <div><p class="eyebrow">Работа мониторинга</p><h1>Панель оператора</h1></div>
+      <button type="button" class="refresh" id="refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M19.2 9a7.6 7.6 0 1 0 .4 5.2M19.3 4v5.5h-5.5"/></svg> Обновить</button>
+    </div>
+    <div class="summary">
+      <p id="cycle">Нет сведений о последнем цикле</p>
+      <p id="updated" role="status" aria-live="polite">Загружаем сводку…</p>
+    </div>
+    <p id="fixture" class="notice" hidden><strong>Тестовая сводка.</strong> Данные ниже не с сервера.</p>
+    <p id="issue" class="notice" hidden></p>
+    <nav class="city-nav" aria-label="Перейти к городу" hidden id="city-nav">
+      <a href="#city-moscow">Москва</a><a href="#city-spb">Санкт-Петербург</a><a href="#city-saratov">Саратов</a>
+    </nav>
+    <section aria-label="Мониторинг по городам" class="cities" id="cities" aria-busy="true">
+      <p class="waiting">Сводка появится после обращения к локальному сервису.</p>
+    </section>
+    <section aria-labelledby="resources-title" class="resources">
+      <header class="subhead"><h2 id="resources-title">Сервер</h2><p>Диск, память и проверенные версии</p></header>
+      <div class="system" id="system"><p class="waiting">Нет замера.</p></div>
+    </section>
+  </main>
+  <footer class="wrap footer"><span>Время показано в часовом поясе этого компьютера.</span><span>Только агрегаты. Адреса и карточки не передаются.</span></footer>
+</body>
+</html>
