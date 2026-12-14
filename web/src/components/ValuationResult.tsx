@@ -8,6 +8,7 @@ import { fetchNearby } from '../api';
 import { externalOfferUrl, localMarketDay, radarDayLabel, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { matchedRadarEstimate, priceWarning } from '../utils/listingReview';
 import { ListingReview } from './ListingReview';
+import { ApartmentReport } from './ApartmentReport';
 
 export type { Estimate } from '../types';
 
@@ -72,32 +73,36 @@ function isNearbyRow(row: ListingSnapshot, city: string, radius: number): row is
     && typeof row.distance_km === 'number' && Number.isFinite(row.distance_km) && row.distance_km >= 0 && row.distance_km <= radius;
 }
 
-function Nearby({ input, listing }: { input: ApartmentInput; listing?: ListingReference }) {
-  const [data, setData] = useState<{ radiusKm: number; items: NearbyRow[] }>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+function useNearby(input?: ApartmentInput, listing?: ListingReference) {
+  const [data, setData] = useState<{ key: string; radiusKm: number; items: NearbyRow[] }>();
+  const [failure, setFailure] = useState<string>();
   const [retry, setRetry] = useState(0);
-  const { city = 'moscow', latitude, longitude, area_total, rooms } = input;
+  const { city = 'moscow', latitude, longitude, area_total, rooms } = input ?? {};
   const offerId = listing?.offerId, source = listing?.source;
+  const key = JSON.stringify([city, latitude, longitude, area_total, rooms, offerId, source, retry]);
   useEffect(() => {
+    if (latitude == null || longitude == null || area_total == null || rooms == null) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError(false);
     setData(undefined);
+    setFailure(undefined);
     void fetchNearby({ city, latitude, longitude, area_total, rooms }, offerId ? { offerId, source } : undefined, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       if (!Array.isArray(result?.items) || !positive(result.radius_km)) throw new Error('Invalid comparable data');
       const items = result.items.filter(item => isNearbyRow(item, city, result.radius_km));
       if (items.length !== result.items.length) throw new Error('Invalid comparable listing');
-      setData({ radiusKm: result.radius_km, items: items.slice().sort((a, b) => a.distance_km - b.distance_km).slice(0, 5) });
+      setData({ key, radiusKm: result.radius_km, items: items.slice().sort((a, b) => a.distance_km - b.distance_km).slice(0, 5) });
     }).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      if (!controller.signal.aborted) setFailure(key);
     });
     return () => controller.abort();
-  }, [city, latitude, longitude, area_total, rooms, offerId, source, retry]);
+  }, [city, latitude, longitude, area_total, rooms, offerId, source, key]);
+  const current = data?.key === key ? data : undefined;
+  return { data: current, loading: current == null && failure !== key, error: failure === key,
+    retry: () => setRetry(value => value + 1) };
+}
 
+function Nearby({ state, city }: { state: ReturnType<typeof useNearby>; city: string }) {
+  const { data, loading, error, retry } = state;
   const count = data?.items.length ?? 0;
   const radius = data ? `${formatDecimal(data.radiusKm)} км` : '';
   const days = data?.items.map(item => localMarketDay(item.observed_at, city)).sort() ?? [];
@@ -106,7 +111,7 @@ function Nearby({ input, listing }: { input: ApartmentInput; listing?: ListingRe
 
   return <section className="panel nearby" aria-labelledby="nearby-title" aria-busy={loading}>
     <h2 id="nearby-title">Похожие квартиры поблизости</h2>
-    {loading ? <p role="status" className="valuation-help">Ищем в локальной выгрузке…</p> : error ? <p role="alert" className="valuation-help">Не удалось загрузить похожие квартиры. <button type="button" className="link-action" onClick={() => setRetry(value => value + 1)}>Повторить</button></p>
+    {loading ? <p role="status" className="valuation-help">Ищем в локальной выгрузке…</p> : error ? <p role="alert" className="valuation-help">Не удалось загрузить похожие квартиры. <button type="button" className="link-action" onClick={retry}>Повторить</button></p>
       : !count ? <p className="valuation-help">В пределах {radius} в локальной выгрузке нет предложений с такой комнатностью и близкой площадью.</p>
         : <>
           {count < 3 && <p className="valuation-help"><strong>Мало похожих предложений: {count}.</strong> По ним одним сложно судить о цене.</p>}
@@ -148,7 +153,9 @@ export function ValuationResult({ priceLabel, priceEditor, city, label, result, 
   const warning = listingReference && priceWarning(price, comparedPrice, previous);
   const address = result?.label || label;
   const presentation = prediction && range ? presentationPrice(prediction.predicted_price, range.lower_bound, range.upper_bound) : null;
-  const comparableInput = result?.input ?? (radarEstimate ? input : undefined);
+  const computedInput = result?.input ?? (radarEstimate ? input : undefined);
+  const comparableInput = computedInput && computedInput.area_total >= 10 && computedInput.area_total <= 500 ? computedInput : undefined;
+  const nearby = useNearby(comparableInput, listingReference);
   const showExactBounds = range && presentation && price != null && (
     (price <= range.lower_bound && price >= presentation.lower && range.lower_bound !== presentation.lower) ||
     (price >= range.upper_bound && price <= presentation.upper && range.upper_bound !== presentation.upper)
@@ -232,10 +239,14 @@ export function ValuationResult({ priceLabel, priceEditor, city, label, result, 
           </dl>
         )}
       </div>
-      {favoriteAction}
-      {comparableInput && comparableInput.area_total >= 10 && comparableInput.area_total <= 500 &&
-        <Nearby key={JSON.stringify([comparableInput.city, comparableInput.latitude, comparableInput.longitude, comparableInput.rooms,
-          comparableInput.area_total, listingReference?.source, listingReference?.offerId])} input={comparableInput} listing={listingReference} />}
+      <div className="valuation-result-actions">
+        <ApartmentReport key={JSON.stringify([city, result?.savedAt, radarEstimate?.offerId, radarEstimate?.source])}
+          city={city} cityLabel={meta.cityLabels[city]} label={address} result={result} radarEstimate={radarEstimate}
+          previousRadar={previous} input={input} price={price} priceLabel={priceLabel} loading={loading}
+          comparables={nearby.data?.items ?? []} />
+        {favoriteAction}
+      </div>
+      {comparableInput && <Nearby state={nearby} city={comparableInput.city ?? city} />}
       {!!prediction?.nlp_price_adjustment_rub && (
         <p className="comparison note-line">Вклад описания — {formatRub(prediction.nlp_price_adjustment_rub)}</p>
       )}

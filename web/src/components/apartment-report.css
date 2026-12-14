@@ -1,0 +1,99 @@
+.valuation-result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.valuation-result-actions:empty { display: none; }
+.apartment-report-trigger, .apartment-report-toolbar .control-button { min-height: 2.75rem; }
+.apartment-report {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(42rem, calc(100% - 1.25rem));
+  max-width: none;
+  max-height: min(90vh, 52rem);
+  max-height: min(90dvh, 52rem);
+  overscroll-behavior: contain;
+  overflow: auto;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-float);
+}
+.apartment-report::backdrop { background: rgb(10 20 32 / 45%); }
+.apartment-report-toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  padding: .5rem .85rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  z-index: 1;
+}
+.apartment-report-toolbar p { color: var(--secondary); font-size: .8125rem; }
+.apartment-report-toolbar div { display: flex; gap: .5rem; margin-inline-start: auto; }
+.apartment-report-toolbar .apartment-report-close { min-width: 2.75rem; }
+.apartment-report-sheet { padding: clamp(1rem, 4vw, 2rem); display: grid; gap: .9rem; }
+.apartment-report-sheet :is(h2,h3,strong,dd) { font-weight: 650; }
+.apartment-report-sheet h2 { font-size: 1.65rem; line-height: 1.15; letter-spacing: -.025em; }
+.apartment-report-brand, .apartment-report-object p, .apartment-report-prices dt, .apartment-report-sub, .apartment-report-sheet small,
+.apartment-report-sheet footer { color: var(--secondary); font-size: .8125rem; }
+.apartment-report-brand { font-weight: 650; letter-spacing: .01em; }
+.apartment-report-object { overflow-wrap: anywhere; }
+.apartment-report-object h3 { font-size: 1.125rem; margin-block: .1rem; }
+.apartment-report-prices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: .65rem 1rem;
+  padding-block: .8rem;
+  border-block: 1px solid var(--line);
+}
+.apartment-report-prices dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.apartment-report-forecast dd:first-of-type { font-size: 1.35rem; letter-spacing: -.02em; }
+.apartment-report-prices dd.apartment-report-sub { font-weight: 400; }
+.apartment-report-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .05rem .6rem;
+  padding-block: .45rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.apartment-report-rows small { grid-column: 1 / -1; }
+.apartment-report-questions { list-style: disc; padding-inline-start: 1rem; margin-top: .2rem; }
+.apartment-report-sheet footer { border-top: 1px solid var(--line); padding-top: .5rem; }
+
+@media print {
+  html:has(.apartment-report[open]), body:has(.apartment-report[open]) {
+    background: white !important;
+    color: #141414 !important;
+    color-scheme: light;
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+  }
+  body:has(.apartment-report[open]) > :not(.apartment-report) { display: none !important; }
+  .apartment-report[open] {
+    --ink: #141414;
+    --secondary: #363636;
+    --line: #aaa;
+    width: auto;
+    max-height: none;
+    position: static;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    box-shadow: none;
+    background: white;
+  }
+  .apartment-report::backdrop { display: none; }
+  .apartment-report-toolbar { display: none; }
+  .apartment-report-sheet { padding: .45in .5in; gap: .13in; font-size: 10.5pt; line-height: 1.38; }
+  .apartment-report-sheet h2 { font-size: 19pt; }
+  .apartment-report-prices { grid-template-columns: 1fr 1fr; }
+  .apartment-report-sheet :is(section, dl, li) { break-inside: avoid; }
+}
