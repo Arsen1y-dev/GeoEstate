@@ -1,0 +1,61 @@
+name: GeoEstate CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geoestate-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Frontend build and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/*.test.mjs
+      - run: npm run build
+  python:
+    name: API, operator and offline parser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.11'
+      - run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r .github/ci/python.lock
+      - run: >-
+          python -m unittest -v
+          tests.test_market_analytics
+          tests.test_market_districts
+          tests.test_market_map
+          tests.test_operator_panel
+          tests.test_price_history
+          tests.test_radar_readonly
+          tests.test_valuation_catalog
+          tests.test_dashboard_anomalies
+      - run: python -m unittest discover -s parser -p 'test_*.py' -v
