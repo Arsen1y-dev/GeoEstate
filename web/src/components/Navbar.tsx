@@ -20,7 +20,7 @@ export function Navbar() {
   const { activeTab, selectedCity, isBackendHealthy, isDarkMode } = state;
   const archiveCity = selectedCity === 'engels' && !!meta.engelsArchive;
   const status = selectedCity === 'engels' && !cityForecastAvailable(selectedCity, meta.modelInfo)
-    ? archiveCity || cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Для Энгельса доступны архивные данные, модели оценки пока нет' : 'Рынок Энгельса пока недоступен'
+    ? archiveCity || cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Энгельс: карта и архив цен, без оценки квартир' : 'Энгельс: карта города, без оценки квартир'
     : isBackendHealthy ? 'Сервис оценки доступен' : 'Нет связи с сервисом оценки';
   const theme = isDarkMode ? 'Включить светлую тему' : 'Включить тёмную тему';
 
@@ -51,7 +51,7 @@ export function Navbar() {
             <ChevronDown size={13} aria-hidden="true" />
             <select id="city-selector" value={selectedCity} aria-label="Выбор города"
               onChange={(event) => actions.setSelectedCity(event.target.value)}>
-              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id} disabled={!cityMarketAvailable(id, meta.modelInfo) && !(id === 'engels' && meta.engelsArchive)}>{name}</option>)}
+              {Object.entries(meta.cityLabels).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
           <button type="button" onClick={actions.toggleDarkMode} title={theme} aria-label={theme} className="theme-control">

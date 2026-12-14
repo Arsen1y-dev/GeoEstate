@@ -59,6 +59,8 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const previousCity = useRef(selectedCity);
   const savedPins = useRef(new Map<string, MapSelection[]>());
   const mapRef = useRef<L.Map>(null);
+  const tiles = useRef<L.TileLayer>(null);
+  const [tileError, setTileError] = useState(false);
   const lastReady = useRef<string>(null);
   const mapPoints = useRef<L.LayerGroup>(null);
   const addressMarker = useRef<L.CircleMarker>(null);
@@ -158,10 +160,20 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     const map = L.map(container, { center: view.center, zoom: view.zoom, minZoom: 8, maxZoom: 18,
       zoomControl: false, zoomAnimation: motion(), fadeAnimation: motion(), markerZoomAnimation: motion() });
     mapRef.current = map;
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    const basemap = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       className: 'geoestate-basemap', referrerPolicy: 'strict-origin-when-cross-origin', maxZoom: 19,
-    }).addTo(map);
+    });
+    tiles.current = basemap;
+    if (!marketLayerAvailable) {
+      // A city map is useful even if the market API is offline. Distinguish
+      // unavailable street tiles from intentionally missing listing points.
+      basemap.on('load', () => {
+        const images = basemap.getContainer()?.querySelectorAll<HTMLImageElement>('img');
+        setTileError(!!images?.length && !Array.from(images).some(image => image.naturalWidth > 0));
+      });
+    }
+    basemap.addTo(map);
     L.control.zoom({ position: 'bottomright', zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' }).addTo(map);
     mapPoints.current = L.layerGroup().addTo(map);
     const focusWithoutScroll = (event: MouseEvent) => {
@@ -172,7 +184,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     container.addEventListener('mousedown', focusWithoutScroll, true);
     const size = new ResizeObserver(() => map.invalidateSize({ pan: false }));
     size.observe(container);
-    return () => { size.disconnect(); container.removeEventListener('mousedown', focusWithoutScroll, true); map.remove(); mapRef.current = null; };
+    return () => { size.disconnect(); container.removeEventListener('mousedown', focusWithoutScroll, true); basemap.off('load'); map.remove(); tiles.current = null; mapRef.current = null; };
   }, []);
 
   const mark = useCallback((pointer: Pointer) => {
@@ -487,6 +499,36 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     return () => window.removeEventListener('keydown',escape);
   },[visible,fullscreen,controlsOpen,selected,compare,closeDrawer,expanded]);
 
+  const fullscreenButton = <button ref={fullscreenTrigger} type="button" className="theme-control" aria-label={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFullscreen(value => !value); }}>{fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}</button>;
+  const canvas = <div ref={mapContainer} className="market-map" role="region" aria-label="Карта недвижимости" aria-describedby="market-keyboard-help" data-testid="market-map" />;
+  if (!marketLayerAvailable) {
+    const view = CITY_MAP_VIEW[selectedCity];
+    return <section ref={mapShell} className="market-canvas market-base-only" aria-labelledby="market-title" data-fullscreen={fullscreen}>
+      {canvas}
+      <p id="market-keyboard-help" className="sr-only">Перемещайтесь стрелками, меняйте масштаб клавишами плюс и минус.</p>
+      <div className="market-float market-nav">
+        <header className="market-nav-head">
+          <h1 id="market-title">Карта Энгельса</h1>
+          {fullscreenButton}
+        </header>
+        <p className="market-muted">Слой рынка Энгельса пока недоступен.</p>
+        <p className="market-muted">Координаты объявлений не подтверждены.</p>
+        {onOpenArchive && <button type="button" className="control-button mt-2" onClick={onOpenArchive}>Открыть архив цен</button>}
+        {tileError && <div role="status" className="mt-2">
+          <p>Не удалось загрузить карту улиц.</p>
+          <button type="button" className="control-button mt-2" onClick={() => { setTileError(false); tiles.current?.redraw(); }}>Повторить</button>
+        </div>}
+      </div>
+      <div className="market-interaction">
+        <button type="button" className="market-float market-center" aria-label="Вернуться к центру Энгельса" title="Вернуться к центру Энгельса"
+          onClick={() => mapRef.current?.setView(view.center, view.zoom, { animate: motion() })}>
+          <LocateFixed size={19} aria-hidden="true" />
+        </button>
+      </div>
+    </section>;
+  }
+
   const targetBeforeControls = districtMode && !!(selected || compare);
   const targetBanner = radarTarget && !controlsOpen && <div className="market-radar-target" data-testid="radar-map-target" data-offer-id={radarTarget.offer_id} data-source={radarTarget.source}>
         <MapPin size={16} aria-hidden="true" />
@@ -501,7 +543,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       </div>;
 
   return <section ref={mapShell} className="market-canvas" aria-labelledby="market-title" data-fullscreen={fullscreen} data-drawer={!!selected || compare} data-controls={controlsOpen}>
-    <div ref={mapContainer} className="market-map" role="region" aria-label="Карта недвижимости" aria-describedby="market-keyboard-help" data-testid="market-map" />
+    {canvas}
     <p id="market-keyboard-help" className="sr-only">Перемещайтесь стрелками. Чтобы открыть данные, нажмите «Выбрать область в центре».</p>
     <div className="market-float market-nav" data-compact={compact && !expanded} data-districts={districtMode}>
       {compact && <button type="button" className="theme-control district-expand" ref={compactTrigger} aria-expanded={expanded}
@@ -510,8 +552,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       </button>}
       <header className="market-nav-head">
         <h1 id="market-title">Карта рынка</h1>
-        <button ref={fullscreenTrigger} type="button" className="theme-control" aria-label={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-          onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFullscreen(value => !value); }}>{fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}</button>
+        {fullscreenButton}
       </header>
       {targetBeforeControls && targetBanner}
       <div className="district-mode" role="group" aria-label="Границы на карте">
@@ -601,11 +642,6 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
             : districts.status === 'loading' ? <p>Загружаем наблюдения по районам…</p>
             : <><p><strong>{formatNum(districts.report?.listings_count)}</strong> объявл. · {districts.features.length} районов</p>
               <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p></>
-            : !marketLayerAvailable ? <>
-                <p>Слой рынка Энгельса пока недоступен.</p>
-                <p className="market-muted">Для карты нужны проверенные координаты. Записанные цены доступны в аналитике.</p>
-                {onOpenArchive && <button type="button" className="link-action" onClick={onOpenArchive}>Открыть архив цен</button>}
-              </>
             : layer.status === 'loading' ? <p>Загружаем данные карты…</p> : layer.status === 'error' ? <p role="alert">Не удалось загрузить данные карты.</p>
             : data?.features.length ? <><p><strong>{formatNum(data.listings_count)}</strong> объявл. · {formatNum(data.features.length)} областей</p>
               <p className="market-muted">Последнее наблюдение: {marketDate(data.observed_at)}</p>
@@ -613,7 +649,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
               : <p role="status">{selectedCity === 'engels' && !data ? 'Подтверждённой выборки для карты Энгельса нет.' : 'Нет областей с такими фильтрами.'}</p>}
           {notice && <p role="status" className="market-muted">{notice}</p>}
         </div>
-        <button type="button" className="theme-control" disabled={districtMode ? districts.boundaryStatus === 'loading' || districts.status === 'loading' : !marketLayerAvailable || layer.status === 'loading'} aria-label="Обновить карту" title="Обновить карту" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /></button>
+        <button type="button" className="theme-control" disabled={districtMode ? districts.boundaryStatus === 'loading' || districts.status === 'loading' : layer.status === 'loading'} aria-label="Обновить карту" title="Обновить карту" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /></button>
       </div>
       {districtMode && districts.metadata && <details className="market-float market-legend">
         <summary>{districts.metadata.title}</summary>

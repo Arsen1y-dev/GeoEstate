@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import type { MarketListingTarget, RadarOffer, ValuationPrefill } from './types';
 import { isRadarOffer, mapCoordinates, offerKey } from './utils/radar';
-import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from './utils/cities.mjs';
+import { addressMatchesMarket, cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from './utils/cities.mjs';
 import { fetchOfferRadar } from './api';
 import { isSameOffer, offerIdentity, type OfferTrail } from './utils/dashboardRoute';
 import { useFavoriteOffers, type SavedListing } from './utils/favoriteOffers';
@@ -20,6 +20,7 @@ const AnomaliesRadar = lazy(() =>
   import('./components/AnomaliesRadar').then((m) => ({ default: m.AnomaliesRadar }))
 );
 const MarketAnalytics = lazy(() => import('./components/MarketAnalytics').then(m => ({ default: m.MarketAnalytics })));
+const EngelsOverview = lazy(() => import('./components/EngelsOverview').then(m => ({ default: m.EngelsOverview })));
 const Favorites = lazy(() => import('./components/Favorites').then(m => ({ default: m.Favorites })));
 const AboutThesis = lazy(() =>
   import('./components/AboutThesis').then((m) => ({ default: m.AboutThesis }))
@@ -55,14 +56,15 @@ const DashboardShell: React.FC = () => {
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, prefillData, route } = state;
   const marketAvailable = cityMarketAvailable(selectedCity, meta.modelInfo);
-  const staticArchive = selectedCity === 'engels' ? meta.engelsArchive : undefined;
+  const archiveOnly = !marketAvailable || cityArchiveOnly(selectedCity, meta.modelInfo);
+  const hasArchive = marketAvailable || !!meta.engelsArchive;
   // Do not mount an Engels calculator for the static archive. Keep a previously
   // open live calculator intact so Back restores an in-memory forecast/snapshot.
   const previousLiveCalculator = React.useRef<string>(null);
   React.useEffect(() => {
     if (marketAvailable && selectedCity !== 'engels') previousLiveCalculator.current = selectedCity;
   }, [marketAvailable, selectedCity]);
-  const calculatorCity = marketAvailable ? selectedCity : staticArchive ? previousLiveCalculator.current : null;
+  const calculatorCity = archiveOnly ? previousLiveCalculator.current : selectedCity;
   const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const { openInCalculator, clearPrefill, openInMap, returnToOffer, clearMapTarget, setFavoriteTrail, setActiveTab } = actions;
@@ -134,7 +136,7 @@ const DashboardShell: React.FC = () => {
 
   function showListingOnMap(item: SavedListing, origin?: OfferTrail) {
     const identity = offerIdentity(item, selectedCity);
-    if (!identity || !cityMarketAvailable(identity.city, meta.modelInfo) || !addressMatchesMarket(identity.city, item.address) || !mapCoordinates(item, identity.city)) return;
+    if (!identity || !cityMapAvailable(identity.city, meta.modelInfo) || !addressMatchesMarket(identity.city, item.address) || !mapCoordinates(item, identity.city)) return;
     knownOffers.current.set(offerKey(item, identity.city), item);
     const trail = origin ?? { offer: identity, origin: 'favorites', scroll: window.scrollY };
     if (!origin) setFavoriteTrail(trail);
@@ -151,39 +153,35 @@ const DashboardShell: React.FC = () => {
       <Navbar />
 
       <main id="main-content" tabIndex={-1} className="app-main">
-        {calculatorCity && <div hidden={!marketAvailable || activeTab !== 'calculator'}>
+        {calculatorCity && <div hidden={archiveOnly || activeTab !== 'calculator'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <ValuationCalculator
               selectedCity={calculatorCity}
-              prefillData={marketAvailable ? prefillData : null}
+              prefillData={archiveOnly ? null : prefillData}
               onClearPrefill={clearPrefill}
               onOpenMap={point => openPointOnMap(point)}
-              onReturnToOffer={marketAvailable && assessmentTrail ? () => returnToOffer(assessmentTrail) : undefined}
-              offerRestoreStatus={!marketAvailable ? undefined : assessmentLoading ? 'loading' : assessmentUnavailable ? 'unavailable' : undefined}
+              onReturnToOffer={!archiveOnly && assessmentTrail ? () => returnToOffer(assessmentTrail) : undefined}
+              offerRestoreStatus={archiveOnly ? undefined : assessmentLoading ? 'loading' : assessmentUnavailable ? 'unavailable' : undefined}
             />
           </Suspense></ScreenErrorBoundary>
         </div>}
-        {staticArchive ? activeTab === 'analytics'
-          ? <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
-              <MarketAnalytics selectedCity="engels" visible archive={staticArchive} />
-            </Suspense></ScreenErrorBoundary>
-          : <section className="workspace-width screen" aria-labelledby="market-unavailable">
-              <h1 id="market-unavailable">Энгельс</h1>
-              <p className="market-note">Для Энгельса доступен только архив цен. Текущие объявления, карта рынка и оценка квартир пока недоступны.</p>
-              <button type="button" className="control-button mt-3" onClick={() => setActiveTab('analytics')}>Открыть архив цен</button>
-            </section>
-        : !marketAvailable ? <section className="workspace-width screen" aria-labelledby="market-unavailable">
-          <h1 id="market-unavailable">Энгельс</h1>
-          <p className="market-note" role="status">{meta.capabilitiesResolved ? 'Рынок Энгельса пока не подключён к этой версии сервиса.' : 'Проверяем доступность данных по Энгельсу…'}</p>
-        </section> : <>
+        {archiveOnly ? <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
+          {activeTab === 'map'
+            ? <H3Map selectedCity="engels" visible marketLayerAvailable={false}
+                onOpenArchive={hasArchive ? () => setActiveTab('analytics') : undefined} />
+            : activeTab === 'analytics' && hasArchive
+              ? <MarketAnalytics selectedCity="engels" visible archive={meta.engelsArchive} />
+              : <EngelsOverview tab={activeTab} hasArchive={hasArchive} />}
+        </Suspense></ScreenErrorBoundary> : <>
         {(activeTab === 'map' || visited.has('map')) && <div hidden={activeTab !== 'map'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <H3Map
+              key={marketMapAvailable ? 'market' : 'base'}
               visible={activeTab === 'map'}
               marketLayerAvailable={marketMapAvailable}
               onOpenArchive={() => setActiveTab('analytics')}
-              initialPoint={mapPoint}
-              initialListing={mapListing}
+              initialPoint={marketMapAvailable ? mapPoint : undefined}
+              initialListing={marketMapAvailable ? mapListing : undefined}
               initialListingOrigin={mapTrail?.origin}
               initialLabel={mapIntent?.label}
               onReturnToOffer={mapTrail ? () => returnToOffer(mapTrail) : undefined}

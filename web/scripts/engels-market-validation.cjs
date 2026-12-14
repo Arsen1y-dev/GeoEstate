@@ -21,6 +21,11 @@ const analytics=(city,period)=>({start:'2026-11-08',end:'2026-11-09',period,citi
 async function fixture(page, capability, calls, configuration={}) {
   await page.route('**/*',route=>{
     const req=route.request(), url=new URL(req.url()), path=url.pathname, city=url.searchParams.get('city');
+    if(url.origin==='https://tile.openstreetmap.org') {
+      if (configuration.tilesOffline) return route.abort();
+      // Exercise the real Leaflet grid, never download tiles from a CI runner.
+      return route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>' });
+    }
     if(url.origin!==base.origin) return route.abort();
     if(path.startsWith('/api/') || path.includes('/locations/') || path.endsWith('/engels-market-archive.json')) {
       calls.push({path,city,method:req.method(),params:url.searchParams,headers:req.headers()});
@@ -76,6 +81,30 @@ async function setup(browser, viewport, capability, config) {
   return {page,calls,errors};
 }
 
+async function checkBaseMap(page) {
+  await heading(page,'Карта Энгельса').waitFor();
+  const map = page.getByTestId('market-map');
+  const tile = ([lat,lon],zoom) => {
+    const n=2**zoom;
+    return '/'+zoom+'/'+Math.floor((lon+180)/360*n)+'/'+Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)+'.png';
+  };
+  const atCenter = zoom => map.locator('img.leaflet-tile-loaded[src$="'+tile(geocentre,zoom)+'"]').first();
+  await atCenter(12).waitFor();
+  await map.getByRole('button',{name:'Приблизить',exact:true}).click();
+  await atCenter(13).waitFor();
+  await page.getByRole('button',{name:'Вернуться к центру Энгельса'}).click();
+  await atCenter(12).waitFor();
+  await page.getByRole('button',{name:'На весь экран'}).click();
+  await page.locator('.market-canvas[data-fullscreen=true]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.market-canvas[data-fullscreen=false]').waitFor();
+  const link=map.getByRole('link',{name:'OpenStreetMap contributors',exact:true});
+  assert.equal(await link.getAttribute('href'),'https://www.openstreetmap.org/copyright');
+  assert(await link.evaluate(el=>{const r=el.getBoundingClientRect();return r.width>0 && r.bottom<=innerHeight+1 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}));
+  assert.equal(await page.locator('#market-location, .district-mode, .market-metric, .radar-location-marker, .leaflet-overlay-pane path').count(),0);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
+}
+
 (async()=>{
   const browser=await playwright[engine].launch({headless:true,
     ...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
@@ -83,14 +112,26 @@ async function setup(browser, viewport, capability, config) {
     const off=await setup(browser,{width:390,height:844},null);
     try {
       await off.page.goto(base.href); await heading(off.page,'Оценка квартиры').waitFor();
-      assert.equal(await off.page.locator('#city-selector option[value="engels"]').count(),0);
+      assert(await off.page.locator('#city-selector option[value="engels"]').isEnabled());
       off.calls.length=0;
-      await off.page.goto(new URL('?section=map&city=engels',base).href);
-      await off.page.getByText(/Рынок Энгельса пока не подключён/).waitFor();
+      await off.page.goto(new URL('?section=map&city=engels&geography=districts',base).href);
+      await checkBaseMap(off.page);
       assert.equal(new URL(off.page.url()).searchParams.get('city'),'engels');
-      assert(!off.calls.some(q=>q.city || q.path.includes('market-map')));
+      await nav(off.page,'Аналитика').click();
+      await off.page.getByText('Архив цен Энгельса недоступен.').waitFor();
+      assert(!off.calls.some(q=>q.city || q.path.includes('market-map') || q.path.includes('/locations/')));
       assert.deepEqual(off.errors,[]);
     } finally { await off.page.context().close(); }
+    const offline = { tilesOffline:true };
+    const unavailable=await setup(browser,{width:320,height:568},null,offline);
+    try {
+      await unavailable.page.goto(new URL('?section=map&city=engels',base).href);
+      await unavailable.page.getByText('Не удалось загрузить карту улиц.').waitFor();
+      offline.tilesOffline=false;
+      await unavailable.page.getByRole('button',{name:'Повторить'}).click();
+      await checkBaseMap(unavailable.page);
+      assert.deepEqual(unavailable.errors,[]);
+    } finally { await unavailable.page.context().close(); }
     const empty=await setup(browser,{width:390,height:844},{...allowed,map_supported:false,forecast_supported:true,trained_city:'saratov'},
       {missingIndex:true,foreignAnalytics:true});
     try {
@@ -134,8 +175,11 @@ async function setup(browser, viewport, capability, config) {
       const blocked = await setup(browser,{width:390,height:844},null,{staticArchive});
       try {
         await blocked.page.goto(new URL('?section=analytics&city=engels',base).href);
-        await blocked.page.getByText(/Рынок Энгельса пока не подключён/).waitFor();
-        assert(await blocked.page.locator('#city-selector option[value="engels"]').isDisabled());
+        await blocked.page.getByText('Архив цен Энгельса недоступен.').waitFor();
+        assert(await blocked.page.locator('#city-selector option[value="engels"]').isEnabled());
+        assert.equal(await blocked.page.getByTestId('market-analytics').count(),0);
+        await blocked.page.getByRole('button',{name:'Карта Энгельса'}).click();
+        await checkBaseMap(blocked.page);
         assert(!blocked.calls.some(q=>q.city || q.path.includes('/locations/')));
         assert.deepEqual(blocked.errors,[]);
       } finally { await blocked.page.context().close(); }
@@ -227,14 +271,23 @@ async function setup(browser, viewport, capability, config) {
         await page.goto(new URL('?section=assessment&city=saratov',base).href);
         await page.locator('#calc-area').fill('59');
         await page.locator('#city-selector option[value="engels"]:enabled').waitFor({state:'attached'});
+        const switchMarker=calls.length;
         await choose(page,'engels');
+        await noForecast(page).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('section'),'assessment');
+        assert.equal(await page.locator('#calc-area:visible').count(),0);
+        await page.getByText(/Медиана в архиве:/).waitFor();
+        assert(!calls.slice(switchMarker).some(q=>q.city || q.path.includes('/locations/')));
+        await page.goBack();
+        await page.waitForFunction(()=>document.querySelector('#calc-area')?.value==='59' && document.querySelector('#city-selector').value==='saratov');
+        await page.goForward();
+        await noForecast(page).waitFor();
+        await page.getByRole('button',{name:'Карта Энгельса'}).click();
+        await checkBaseMap(page);
+        await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
         const archive = page.getByTestId('market-analytics');
         await archive.getByText(/13 архивных объявл.*28 наблюдений/).waitFor();
         assert.equal(new URL(page.url()).searchParams.get('section'),'analytics');
-        await page.goBack();
-        await page.waitForFunction(()=>document.querySelector('#calc-area')?.value==='59');
-        await page.goForward();
-        await heading(page,'Архив цен · Энгельс').waitFor();
         await page.reload();
         await heading(page,'Архив цен · Энгельс').waitFor();
         const marker = calls.map(q=>q.path).lastIndexOf('/engels-market-archive.json');
@@ -248,10 +301,16 @@ async function setup(browser, viewport, capability, config) {
         }
         await page.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
         assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
-        for (const tab of ['Оценка','Карта','Радар','Избранное','О сервисе']) {
+        for (const [tab,section,title] of [
+          ['Оценка','assessment','Оценка квартиры · Энгельс'],['Карта','map','Карта Энгельса'],
+          ['Радар','radar','Радар предложений · Энгельс'],['Избранное','favorites','Избранное · Энгельс'],['О сервисе','about','О сервисе · Энгельс']
+        ]) {
           await nav(page,tab).click();
-          await page.getByText(/Для Энгельса доступен только архив цен/).waitFor();
-          assert(!await page.locator('#calc-area, #calc-location, #calc-listing-url').count());
+          await heading(page,title).waitFor();
+          assert.equal(new URL(page.url()).searchParams.get('section'),section);
+          assert.equal(new URL(page.url()).searchParams.get('city'),'engels');
+          assert(!await page.locator('#calc-area, #calc-location, #calc-listing-url, [data-testid="favorite-offer"]').count());
+          if (section==='map') await checkBaseMap(page);
           await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
           await heading(page,'Архив цен · Энгельс').waitFor();
         }
@@ -259,7 +318,7 @@ async function setup(browser, viewport, capability, config) {
         assert(calls.every(q=>!q.path.endsWith('/engels-market-archive.json') || q.method==='GET' && q.city===null && !q.headers.referer));
         assert(await page.evaluate(()=>document.documentElement.scrollWidth===window.innerWidth));
         noWrites(calls); assert.deepEqual(errors,[]);
-        console.log(`PASS ${engine} ${width}px: verified public aggregate, five local periods, no archive endpoints/actions, reload and Back preserve separate states`);
+        console.log(`PASS ${engine} ${width}px: city across all six tabs, street tiles, verified archive, no listing/forecast calls, reload and Back`);
       } finally { await fallback.page.context().close(); }
     }
   } finally { await browser.close(); }

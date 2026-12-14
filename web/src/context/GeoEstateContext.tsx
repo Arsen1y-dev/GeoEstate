@@ -187,9 +187,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const engelsArchive = capabilitiesResolved && !cityMarketAvailable('engels', modelInfo) ? staticEngels : undefined;
-  const cityLabels = useMemo<Record<string, string>>(() => Object.fromEntries(
-    Object.entries(CITY_NAMES).filter(([city]) => city === selectedCity || cityMarketAvailable(city, modelInfo) || city === 'engels' && engelsArchive)
-  ), [modelInfo, selectedCity, engelsArchive]);
+  // Availability belongs to individual features, not to the city selector.
+  const cityLabels = CITY_NAMES;
 
   const setActiveTab = useCallback((tab: TabId) => {
     if (tab === routeRef.current.tab) return;
@@ -200,13 +199,12 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [navigate]);
 
   const setSelectedCity = useCallback((city: string) => {
-    const archive = city === 'engels' && engelsArchive;
-    if (!cityId(city) || (!archive && !cityMarketAvailable(city, modelInfo)) || city === routeRef.current.city) return;
+    if (!cityId(city) || city === routeRef.current.city) return;
     runWithViewTransition('tab-fade', () => {
       setPrefillData(null);
-      navigate(archive ? 'analytics' : routeRef.current.tab, city);
+      navigate(routeRef.current.tab, city);
     });
-  }, [navigate, modelInfo, engelsArchive]);
+  }, [navigate]);
 
   const toggleDarkMode = useCallback(() => {
     const next = !isDarkMode;

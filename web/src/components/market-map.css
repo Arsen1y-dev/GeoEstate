@@ -267,3 +267,8 @@
 }
 
 .market-listing-actions { display: flex; flex: 0 0 auto; align-items: center; gap: .25rem; }
+
+/* Keep attribution and zoom controls in view on short phones without a drawer. */
+.market-base-only[data-fullscreen=false] { height: max(20rem, calc(100svh - var(--toolbar-height) - 1px)); min-height: 0; }
+.market-base-only .market-nav { max-height: calc(100% - var(--map-pad) * 2 - 11rem); }
+.market-base-only .market-interaction { bottom: 8rem; }
