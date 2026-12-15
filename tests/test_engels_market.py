@@ -127,6 +127,7 @@ class EngelsMarketContract(TestCase):
         info = self.request('model-info')
         for flag in ('live_market_supported', 'archival_market_supported', 'map_supported'):
             self.assertTrue(info[flag])
+        self.use(patch.object(valuation_catalog, 'time', return_value=valuation_catalog._timestamp(DAY) + 60))
         result = self.request('valuation-catalog/engels-observations', limit=1)
         found, = result['items']
         self.assertEqual((result['total'], found['offer_id'], found['price']), (2, '10', 3_000_000))
@@ -141,6 +142,9 @@ class EngelsMarketContract(TestCase):
         self.assertEqual(uncertain['observed_at'], found['observed_at'])
         newest, = self.request('valuation-catalog/engels-observations')['items']
         self.assertEqual(newest['offer_id'], '13')
+        with patch.object(valuation_catalog, 'time', return_value=valuation_catalog._timestamp(DAY) + 86401):
+            self.assertEqual(self.request('valuation-catalog/engels-observations')['items'], [])
+            self.assertTrue(self.request('model-info')['live_market_supported'])
         self.assertEqual(live['observation_scope'], 'live')
         self.assertEqual((live['end'], live['cities'][0]['unique_offers']), ('2024-06-08', 3))
         self.assertEqual(self.request('market-analytics', observation_scope='historical_only')['observation_scope'],

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from time import time
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -23,6 +24,7 @@ Status = Literal['observed', 'withdrawn', 'unknown']
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 RADIUS_KM = 1.5
 GRID = 0.02
+ENGELS_CONFIRMATION_TTL_SECONDS = 24 * 60 * 60
 HOUSE_TYPES = {
     'монолитный': 'monolith', 'монолит': 'monolith', 'monolith': 'monolith',
     'кирпичный': 'brick', 'кирпич': 'brick', 'brick': 'brick',
@@ -374,7 +376,9 @@ def engels_observed_rows():
 
 @router.get('/engels-observations', response_model=EngelsObservationsResponse)
 def engels_observations(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
-    rows = sorted(engels_observed_rows(), key=lambda row: (-_timestamp(row.observed_at), row.source, row.offer_id))
+    cutoff = time() - ENGELS_CONFIRMATION_TTL_SECONDS
+    rows = sorted((row for row in engels_observed_rows() if _timestamp(row.observed_at) >= cutoff),
+                  key=lambda row: (-_timestamp(row.observed_at), row.source, row.offer_id))
     return EngelsObservationsResponse(total=len(rows), items=[row.as_response(ENGELS) for row in rows[offset:offset+limit]])
 
 

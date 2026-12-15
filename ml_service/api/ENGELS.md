@@ -63,4 +63,5 @@ Explicit `market-analytics?city=engels&observation_scope=live` keeps city observ
 separate from archive. The legacy default prefers the archive when one exists.
 `live_market_supported` is independent of archive availability. The read-only
 `valuation-catalog/engels-observations` lists dated, verified non-share apartments
-at the last confirmed asking price, not guaranteed availability or undervaluation.
+confirmed within the last 24 hours, not guaranteed availability or undervaluation.
+Older confirmed observations remain in the city reports and history.
