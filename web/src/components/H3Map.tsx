@@ -183,7 +183,11 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       }
     };
     container.addEventListener('mousedown', focusWithoutScroll, true);
-    const size = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+    const size = new ResizeObserver(([entry]) => {
+      // Going back to a saved offer hides the map. Do not replace a real
+      // viewport with a zero-size one or shift the restored map centre on reopen.
+      if (entry.contentRect.width > 0 && entry.contentRect.height > 0) map.invalidateSize({ pan: true });
+    });
     size.observe(container);
     return () => { size.disconnect(); container.removeEventListener('mousedown', focusWithoutScroll, true); basemap.off('load'); map.remove(); tiles.current = null; mapRef.current = null; };
   }, []);

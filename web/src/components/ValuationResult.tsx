@@ -4,7 +4,7 @@ import { ArrowUpRight, Landmark, TrainFront, Trees } from 'lucide-react';
 import type { ApartmentInput, Estimate, ExplanationResult, ListingReference, ListingSnapshot, RadarEstimate, ShapContribution } from '../types';
 import { useGeoEstate } from '../context/GeoEstateContext';
 import { formatRub, formatNum, formatDecimal } from '../utils/format';
-import { presentationPrice, sellerComparisonText } from '../utils/valuationPresentation';
+import { observationDate, presentationPrice, sellerComparisonText } from '../utils/valuationPresentation';
 import { fetchNearby } from '../api';
 import { externalOfferUrl, localMarketDay, radarDayLabel, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { matchedRadarEstimate, priceWarning } from '../utils/listingReview';
@@ -207,13 +207,18 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
           <div className="price-photo" aria-hidden="true" />
         </div>
         {city === 'engels' && <p className="valuation-help engels-scene-credit"><EngelsPhotoCredit /></p>}
-        {(price || priceEditor) && (
+        {(price || priceEditor || forecastUnavailable && listingReference) && (
           <div className="comparison">
             {priceEditor}
             {!!price && <dl className="seller-price-summary">
               {!priceEditor && <div><dt>{priceLabel}</dt><dd>{formatRub(price)}</dd></div>}
               {positive(area) && <div><dt>{priceLabel} за м²</dt><dd>{formatRub(price / area)}</dd></div>}
             </dl>}
+            {forecastUnavailable && listingReference && <p className="valuation-help">
+              {!price && 'Цена не указана. '}{listingReference.status === 'withdrawn' && 'Есть запись о снятии. '}
+              {listingReference.observedAt && observationDate(listingReference.observedAt)
+                ? `Снимок за ${observationDate(listingReference.observedAt)}.` : 'Дата снимка неизвестна.'}
+            </p>}
             {warning && <strong className="comparison-warning">Требует проверки</strong>}
             {price != null && comparedPrice != null && <p>{sellerComparisonText(price, comparedPrice, range, formatRub)}</p>}
             {showExactBounds && range && <p className="valuation-help">

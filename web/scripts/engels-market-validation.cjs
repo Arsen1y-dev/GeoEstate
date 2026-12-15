@@ -146,7 +146,8 @@ async function checkBaseMap(page) {
     try {
       await empty.page.goto(new URL('?section=assessment&city=engels',base).href);
       await noForecast(empty.page).waitFor();
-      await empty.page.getByText('Для Энгельса пока нет подтверждённого адресного индекса.').waitFor();
+      assert.equal(await empty.page.locator('#calc-location').count(),0);
+      assert(await empty.page.getByRole('button',{name:'Найти объявление'}).isVisible());
       await empty.page.getByRole('button',{name:'Смотреть объявления',exact:true}).click();
       await heading(empty.page,'Последние наблюдения').waitFor();
       await nav(empty.page,'Карта').click();
@@ -400,13 +401,18 @@ async function checkBaseMap(page) {
         await page.getByRole('button',{name:'Новые наблюдения',exact:true}).click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
         assert.equal(await heading(page,'Наблюдения за 2–8 декабря 2026 г.').count(),0);
         await nav(page,'Оценка').click(); await noForecast(page).waitFor();
-        assert.match(await page.locator('.price-scene[data-city=engels] .price-photo').evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/residence-engels.webp/);
+        const photo = page.locator('.price-scene[data-city=engels] .price-photo');
+        assert(await photo.isVisible());
+        assert.match(await photo.evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/residence-engels.webp/);
         assert.equal(await page.getByRole('link',{name:'CC BY-SA 4.0'}).count(),1);
-        await page.getByText('Вставить ссылку на объявление',{exact:true}).click();
+        assert.equal(await page.locator('#calc-area, #calc-location, #calc-seller-price').count(),0);
         await page.locator('#calc-listing-url').fill(observations[0].url);
-        await page.getByRole('button',{name:'Заполнить из объявления'}).click();
-        await page.getByText('Параметры взяты из локальной выгрузки.').waitFor();
-        await page.waitForFunction(address=>document.querySelector('#calc-location')?.value===address, observations[0].address);
+        await page.getByRole('button',{name:'Найти объявление'}).click();
+        await page.getByText('Объявление найдено в локальной выгрузке.').waitFor();
+        const result = page.getByRole('region',{name:'Результат оценки'});
+        await result.getByText(observations[0].address,{exact:true}).waitFor();
+        await result.getByText('Цена в объявлении',{exact:true}).waitFor();
+        await result.getByText(/Снимок за 9 нояб\.? 2026/).waitFor();
         assert.equal(await page.getByRole('button',{name:'Оценить квартиру',exact:true}).count(),0);
         assert(!calls.some(q=>q.city && q.city!=='engels'),JSON.stringify(calls));
         noWrites(calls); assert.deepEqual(errors,[]);
