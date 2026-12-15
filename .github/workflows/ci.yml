@@ -80,6 +80,7 @@ jobs:
           pipeline.engels_live.test_intake
           pipeline.engels_live.test_cycle
           pipeline.engels_live.test_yandex_pilot
+          pipeline.engels_live.test_release_check
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04

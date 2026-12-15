@@ -12,6 +12,7 @@ from .cycle import handoff
 from .exports import CHECK_LIMIT, due, export
 from .intake import PACKAGE_LIMIT, ROW_LIMIT, SOURCE, ingest, status
 from .registry import MAX_SNAPSHOT_AGE
+from .release_check import release_check
 from .yandex_pilot import plan as yandex_plan, prepare as yandex_prepare
 
 
@@ -30,6 +31,11 @@ def main():
     choices.add_parser("plan", help="Describe immutable safety limits; no state/database writes")
     choices.add_parser("yandex-plan", help="Show the one-city Yandex pilot; no network or writes")
     pilot = choices.add_parser("yandex-prepare", help="Validate pinned, independently supplied Yandex public views")
+    release = choices.add_parser("release-check", help="Read only: verify paired private capture and recheck stages")
+    for name in ("capture-cycle", "recheck-cycle"):
+        add_pinned(release, name)
+    for name in ("capture-package", "recheck-package"):
+        add_path(release, name)
     incoming = choices.add_parser("ingest", help="Validate and commit one approved source package")
     show = choices.add_parser("status", help="Read aggregates from the existing private database")
     queue = choices.add_parser("due", help="Write an isolated, bounded recheck work list without fetching")
@@ -66,6 +72,9 @@ def main():
         elif args.action == "yandex-prepare":
             result = yandex_prepare(args.snapshot, args.snapshot_sha256, args.state, args.policy, args.policy_sha256,
                                     args.index, args.index_sha256, args.out)
+        elif args.action == "release-check":
+            result = release_check(args.capture_cycle, args.capture_cycle_sha256, args.capture_package,
+                                   args.recheck_cycle, args.recheck_cycle_sha256, args.recheck_package)
         elif args.action == "status":
             result = status(args.state)
         elif args.action == "due":
@@ -79,7 +88,7 @@ def main():
                           "reason": safe if re.fullmatch(r"[a-z_]{8,90}", safe) else type(exc).__name__}), file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
-    return 3 if result.get("status") == "source_blocked_no_package" else 0
+    return 3 if result.get("status") in {"source_blocked_no_package", "no_confirmed_same_offer"} else 0
 
 
 if __name__ == "__main__":
