@@ -11,7 +11,7 @@ import { readValuationDraft, writeValuationDraft } from '../utils/valuationDraft
 import { matchedRadarEstimate } from '../utils/listingReview';
 import { parseRadarBudget, readValuationIntent, writeValuationIntent } from '../utils/valuationIntent';
 import { externalOfferUrl, mapCoordinates } from '../utils/radar';
-import { addressMatchesMarket, cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityForecastAvailable, cityMapAvailable, cityLiveMarketAvailable, ENGELS_CENTER } from '../utils/cities.mjs';
 import { cityId, offerIdentity } from '../utils/dashboardRoute';
 import { sameListingAddress } from '../utils/addressSearch';
 import { useGeoEstate } from '../context/GeoEstateContext';
@@ -120,7 +120,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   selectedCity, prefillData, onClearPrefill, onOpenMap, onReturnToOffer, offerRestoreStatus,
 }) => {
   const { actions, meta } = useGeoEstate();
-  const archiveOnly = cityArchiveOnly(selectedCity, meta.modelInfo);
+  const liveMarketAvailable = cityLiveMarketAvailable(selectedCity, meta.modelInfo);
   const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
   const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const [intent, setIntent] = useState(readValuationIntent);
@@ -369,7 +369,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   }
 
   function selectLocation([label, latitude, longitude, kind]: Place) {
-    if (!addressMatchesMarket(selectedCity, label)) return;
+    if (!addressMatchesMarket(selectedCity, label) || selectedCity === 'engels' && !marketMapAvailable) return;
     const same = hasConfirmedPoint && locationLabel === label && sameLocationPoint(formData, selectedCity, latitude, longitude);
     if (same) {
       setLocationQuery(locationLabel);
@@ -436,6 +436,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
   }
 
   async function importListing() {
+    if (!liveMarketAvailable) return;
     listingRequest.current?.abort();
     const link = externalOfferUrl(importUrl.trim());
     if (!link || link.length > 1200) {
@@ -452,16 +453,17 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
       if (!record || typeof record.offer_id !== 'string' || !cityId(record.city) || !offerIdentity(record, selectedCity) || typeof record.address !== 'string' || !record.address.trim()) {
         throw new Error('В локальной выгрузке нет пригодных параметров объявления.');
       }
-      if (!cityMarketAvailable(record.city, meta.modelInfo) || !addressMatchesMarket(record.city, record.address) ||
+      if (!cityLiveMarketAvailable(record.city, meta.modelInfo) || !addressMatchesMarket(record.city, record.address) ||
           (selectedCity === 'engels' && record.city !== 'engels')) {
         throw new Error('Не удалось подтвердить, что объявление относится к выбранному городу.');
       }
-      const point = mapCoordinates({ city: record.city, latitude: record.latitude ?? undefined, longitude: record.longitude ?? undefined }, selectedCity);
+      const point = record.city === 'engels' && !marketMapAvailable ? undefined :
+        mapCoordinates({ city: record.city, latitude: record.latitude ?? undefined, longitude: record.longitude ?? undefined }, selectedCity);
       const rooms = typeof record.rooms === 'number' && Number.isInteger(record.rooms) && record.rooms >= 0 && record.rooms <= 10 ? record.rooms : -1;
       const area = typeof record.area_total === 'number' && record.area_total >= 10 && record.area_total <= 500 ? record.area_total : 0;
       const price = sellerPriceForComparison(record.price ?? undefined);
       const reference: ListingReference = { offerId: record.offer_id, source: record.source, observedAt: record.observed_at, status: record.status === 'observed' || record.status === 'withdrawn' ? record.status : 'unknown' };
-      const missing = [!point && 'адрес', rooms < 0 && 'комнатность', !area && 'площадь', !price && 'цену продавца'].filter(Boolean).join(', ');
+      const missing = [!point && forecastAvailable && 'адрес', rooms < 0 && 'комнатность', !area && 'площадь', !price && 'цену продавца'].filter(Boolean).join(', ');
       setImportState({ phase: 'success', message: record.status === 'withdrawn' ? 'Найден снимок снятого объявления.' : 'Параметры взяты из локальной выгрузки.',
         note: missing ? `Уточните вручную: ${missing}.` : 'Площадка не проверялась.' });
       actions.openInCalculator({ city: record.city, locationLabel: record.address, listingPrice: price, listingImport: true,
@@ -522,20 +524,20 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
     <div className="workspace-width screen screen-calc">
       <div className="screen-heading">
         <h1>Оценка квартиры</h1>
-        <button className="history-button" type="button" onClick={() => dialog.current?.showModal()}>
+        {forecastAvailable && <button className="history-button" type="button" onClick={() => dialog.current?.showModal()}>
           <History size={17} /> История
-        </button>
+        </button>}
       </div>
       <div className="valuation-intent">
-        <fieldset className="valuation-intent-switch">
+        {forecastAvailable && <fieldset className="valuation-intent-switch">
           <legend className="sr-only">Цель оценки</legend>
           {([['buy', 'Покупаю'], ['sell', 'Продаю']] as const).map(([value, name]) =>
             <label key={value}>
               <input type="radio" name="valuation-intent" checked={intent === value} onChange={() => { setIntent(value); writeValuationIntent(value); }} />
               <span>{name}</span>
             </label>)}
-        </fieldset>
-        <p>{!forecastAvailable ? 'Для Энгельса доступны сохранённые наблюдения цен. Актуальность предложений не проверялась.' :
+        </fieldset>}
+        <p>{!forecastAvailable ? 'Вставьте ссылку, чтобы посмотреть цену из выгрузки. Это не оценка квартиры и не проверка доступности.' :
           intent === 'buy' ? 'Проверьте цену объявления или посмотрите предложения по бюджету.' : 'Оцените квартиру по адресу и параметрам. Цену можно добавить позже.'}</p>
       </div>
       <dialog ref={dialog} className="estimate-history" aria-labelledby="history-title">
@@ -559,7 +561,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
       </dialog>
       <div className="valuation-grid">
         <div className="calc-editor">
-          <div className="panel valuation-buyer-actions" hidden={intent !== 'buy' || archiveOnly}>
+          <div className="panel valuation-buyer-actions" hidden={!liveMarketAvailable || forecastAvailable && intent !== 'buy'}>
             <details className="listing-import" name="valuation-buyer-action">
               <summary><Link2 size={16} aria-hidden="true" /> Вставить ссылку на объявление <ChevronDown size={16} aria-hidden="true" /></summary>
               <div className="listing-import-body">
@@ -598,7 +600,7 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
               <RotateCcw size={15} /> Сбросить
             </button>
           </div>
-          <AddressSearch key={locationRevision} city={selectedCity} selectedLabel={locationLabel} initialQuery={locationQuery} onQueryChange={setLocationQuery}
+          <AddressSearch key={locationRevision} city={selectedCity} lookupAvailable={marketMapAvailable} selectedLabel={locationLabel} initialQuery={locationQuery} onQueryChange={setLocationQuery}
             suggestions={CITY_SUGGESTIONS[selectedCity]} onSelect={selectLocation} onOpenMap={selectedCity === 'engels' ? undefined : () => setPointPicker({ initialPoint: !hasConfirmedPoint || locationDraft ? undefined : [formData.latitude, formData.longitude] })}
             invalid={error === LOCATION_ERROR} errorId="calc-error" submitOnUnmatchedEnter
             onDraftChange={draft => {
@@ -838,8 +840,8 @@ export const ValuationCalculator: React.FC<ValuationCalculatorProps> = ({
             {offerRestoreStatus && <p role="status" className="valuation-help">{offerRestoreStatus === 'loading'
               ? 'Восстанавливаем параметры объявления…' : 'Не удалось восстановить параметры этого объявления.'}</p>}
           </div>}
-          <ValuationResult priceLabel={priceLabel} priceEditor={priceInResult && priceEditor} forecastUnavailable={!forecastAvailable} marketActionLabel={marketMapAvailable ? 'Открыть карту рынка' : 'Открыть архив цен'}
-            onBrowseMarket={() => marketMapAvailable ? onOpenMap() : actions.setActiveTab('analytics')} city={selectedCity} label={sameCity && !locationDraft ? locationLabel : ''} result={currentEstimate} radarEstimate={currentSnapshot}
+          <ValuationResult priceLabel={priceLabel} priceEditor={priceInResult && priceEditor} forecastUnavailable={!forecastAvailable} marketActionLabel={marketMapAvailable ? 'Открыть карту рынка' : 'Смотреть объявления'}
+            onBrowseMarket={() => marketMapAvailable ? onOpenMap() : actions.setActiveTab('anomalies')} city={selectedCity} label={sameCity && !locationDraft ? locationLabel : ''} result={currentEstimate} radarEstimate={currentSnapshot}
             area={formData.area_total} loading={loading} waitingForFactors={waitingForFactors} price={comparisonPrice}
             input={sameCity && !locationDraft && hasConfirmedPoint ? formData : undefined} listingReference={listingReference} error={error===CALCULATION_ERROR}
             favoriteAction={favoriteEstimate && !loading && <div className="calc-favorite-action">

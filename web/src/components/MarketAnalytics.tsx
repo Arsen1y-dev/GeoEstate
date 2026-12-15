@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { useGeoEstate, useSectionFilters } from '../context/GeoEstateContext';
+import { useEffect, useState } from 'react';
+import { useSectionFilters } from '../context/GeoEstateContext';
 import { MapPin, RefreshCw } from 'lucide-react';
 import { MarketTrend } from './MarketTrend';
 import { fetchMarketAnalytics } from '../api';
@@ -8,7 +8,6 @@ import { formatDecimal, formatNum } from '../utils/format';
 import { radarDayLabel } from '../utils/radar';
 import './market-sections.css';
 
-import { cityArchiveOnly } from '../utils/cities.mjs';
 import december from '../data/engels-december-observations.json';
 import { CITY_NAMES, marketWindowLabel } from '../utils/marketSections';
 import { ENGELS_PUBLIC_MIN_SAMPLE, MARKET_PERIODS, type MarketPeriod, type EngelsArchive } from '../utils/engelsArchive';
@@ -43,38 +42,44 @@ function Activity({ city }: { city: MarketAnalyticsCity }) {
   </section>;
 }
 
-export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: { selectedCity: string; visible: boolean; onOpenZone?: (point: [number,number]) => void; archive?: EngelsArchive }) {
+interface AnalyticsProps {
+  selectedCity: string;
+  visible: boolean;
+  onOpenZone?: (point: [number, number]) => void;
+  archive?: EngelsArchive;
+  engelsLive?: boolean;
+  engelsServerArchive?: boolean;
+}
+
+export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, engelsLive, engelsServerArchive }: AnalyticsProps) {
   const [publicFilters, setPublicFilters] = useSectionFilters('analytics');
-  const { meta } = useGeoEstate();
   const period = Number(publicFilters.period ?? 30) as MarketPeriod;
-  const [loaded, setData] = useState<MarketAnalyticsResult>();
-  const [apiStatus, setStatus] = useState<'loading'|'ready'|'error'>('loading');
-  const [reload,setReload]=useState(0);
-  const readyScope=useRef<string>(null);
-  const scope = `${selectedCity}:${period}:${reload}`;
+  const [reload, setReload] = useState(0);
+  const [load, setLoad] = useState<{ key: string; data?: MarketAnalyticsResult }>();
   const engels = selectedCity === 'engels';
+  const canBrowseArchive = engels && (!!archive || engelsServerArchive);
+  const archived = engels && (!engelsLive || canBrowseArchive && publicFilters.scope === 'archive');
+  const localArchive = archived ? archive : undefined;
+  const requestScope = engels ? archived ? 'historical_only' : 'live' : undefined;
+  const key = `${selectedCity}:${period}:${requestScope}:${reload}`;
+  const settled = load?.key === key;
   useEffect(() => {
-    if (!visible || archive) return;
-    if (readyScope.current === scope) return;
-    readyScope.current = null;
+    if (!visible || localArchive || settled) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => { controller.abort(); setStatus('error'); },45000);
-    setStatus('loading');setData(undefined);
-    void fetchMarketAnalytics(selectedCity,period,controller.signal).then(result => {
-      if (!controller.signal.aborted) {
-        readyScope.current = scope;
-        setData(engels ? { ...result, cities: result.cities.filter(row => row.city === selectedCity),
-          selected: result.selected?.city === selectedCity ? result.selected : null } : result);
-        setStatus('ready');
-      }
+    const timer = window.setTimeout(() => { controller.abort(); setLoad({ key }); }, 45000);
+    void fetchMarketAnalytics(selectedCity, period, controller.signal, requestScope).then(result => {
+      if (controller.signal.aborted) return;
+      const data = engels ? { ...result, cities: result.cities.filter(row => row.city === selectedCity),
+        selected: result.selected?.city === selectedCity ? result.selected : null } : result;
+      if (engels && result.cities.length > 0 && data.cities.length !== 1) { setLoad({ key }); return; }
+      setLoad({ key, data });
     }).catch(() => {
-      if (!controller.signal.aborted) setStatus('error');
+      if (!controller.signal.aborted) setLoad({ key });
     }).finally(() => window.clearTimeout(timer));
-    return () => { controller.abort();window.clearTimeout(timer); };
-  },[selectedCity,period,reload,visible,scope,engels,archive]);
-  const data = archive ? archive[period] : readyScope.current === scope ? loaded : undefined;
-  const status = archive ? 'ready' : apiStatus;
-  const archived = engels && (cityArchiveOnly(selectedCity, meta.modelInfo) || data?.observation_scope === 'historical_only');
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [selectedCity, period, visible, key, requestScope, engels, localArchive, settled]);
+  const data = localArchive?.[period] ?? (settled ? load?.data : undefined);
+  const status = data ? 'ready' : settled ? 'error' : 'loading';
   const city = data?.cities.find(c=>c.city===selectedCity);
   const details = data?.selected?.city === selectedCity ? data.selected : undefined;
   const maximum = details ? Math.max(1,...details.distribution.map(b=>b.count)) : 1;
@@ -82,19 +87,24 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: 
     <header className="screen-heading"><h1 id="market-report-title">Аналитика рынка</h1>
       <label className="market-report-filter">Период<select aria-label="Период наблюдения" value={period} onChange={event=>setPublicFilters({ period: event.target.value })}>{MARKET_PERIODS.map(days=><option key={days} value={days}>{days} дней</option>)}</select></label>
     </header>
-    {engels && <p className="market-note">Архивные наблюдения цен объявлений. Актуальность предложений не проверялась.</p>}
+    {engels && engelsLive && canBrowseArchive && <div className="engels-analytics-scope" role="group" aria-label="Данные Энгельса">
+      <button type="button" className="control-button" aria-pressed={!archived} onClick={() => setPublicFilters({ scope: undefined })}>Новые наблюдения</button>
+      <button type="button" className="control-button" aria-pressed={archived} onClick={() => setPublicFilters({ scope: 'archive' })}>Архив цен</button>
+    </div>}
+    {engels && <p className="market-note">{archived ? 'Архивные наблюдения цен объявлений. Актуальность предложений не проверялась.' :
+      'Новые наблюдения цен объявлений Энгельса. Это не цены сделок и не подтверждение, что квартиры всё ещё в продаже.'}</p>}
     {status==='loading' ? <p role="status" className="market-note">Считаем показатели по выгрузкам…</p> : status==='error' ? <p role="alert" className="market-note">Не удалось загрузить аналитику. <button className="link-action" onClick={()=>setReload(n=>n+1)}><RefreshCw size={16}/> Повторить</button></p>
       : data && (engels && !city?.available ? <p className="market-note" role="status">Для Энгельса нет подтверждённой статистики в выбранном периоде.</p> : <>
         <section className="market-section market-trend-section" aria-labelledby="market-trend-title">
           <h2 id="market-trend-title">Динамика цены за м²</h2>
           <p className="market-note market-trend-dates"><span>Цены объявлений</span>
             {data.start && data.end && <> · <strong>{marketWindowLabel(data.start,data.end)}</strong></>}</p>
-          <MarketTrend key={`${data.start}:${data.end}`} data={data} minDailySample={archive ? ENGELS_PUBLIC_MIN_SAMPLE : 3} />
+          <MarketTrend key={`${data.start}:${data.end}`} data={data} minDailySample={archived ? ENGELS_PUBLIC_MIN_SAMPLE : 3} />
           <details className="market-section-details"><summary>Как считаем</summary>
             <p className="market-note">Это цены объявлений, не сделок и не весь рынок. Период заканчивается последней датой в выгрузке, не сегодняшним днём.</p>
-            <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше {archive ? 'десяти' : 'трёх'} цен; дни без медианы оставляем пустыми. N показывает, сколько цен наблюдалось в выбранный день. Состав объявлений меняется, поэтому график не показывает изменение цены одних и тех же квартир.</p>
+            <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше {archived ? 'десяти' : 'трёх'} цен; дни без медианы оставляем пустыми. N показывает, сколько цен наблюдалось в выбранный день. Состав объявлений меняется, поэтому график не показывает изменение цены одних и тех же квартир.</p>
             <p className="market-note">{archived ? 'Для выборки города берём сохранённые цены объявлений. Не оценивали доступность, даты снятия или изменения конкретных объявлений.' :
-              `Для ${engels ? 'выборки города' : 'сравнения городов'} берём последнюю наблюдавшуюся цену каждого объявления в окне. Объявления, числившиеся снятыми к концу окна, исключаем. Одну квартиру могут разместить на нескольких площадках.`}</p>
+              `Для ${engels ? 'выборки города' : 'сравнения городов'} берём последнюю наблюдавшуюся цену каждого объявления в окне. ${engels ? 'Исключаем только объявления с подтверждённым снятием к концу окна.' : 'Объявления, числившиеся снятыми к концу окна, исключаем.'} Одну квартиру могут разместить на нескольких площадках.`}</p>
             <details className="market-section-details"><summary>Дневные значения и объём</summary>
               {data.cities.map(row=><details className="market-section-details" key={row.city}><summary>{CITY_NAMES[row.city]}</summary>
                 <ul className="market-lifecycle-table">{row.series.map(day=><li key={day.day}>
@@ -104,16 +114,16 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: 
             </details>
           </details>
         </section>
-        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">{engels ? 'Архив цен · Энгельс' : 'Сравнение трёх городов'}</h2>
+        <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">{engels ? archived ? 'Архив цен · Энгельс' : 'Наблюдения рынка · Энгельс' : 'Сравнение трёх городов'}</h2>
           <ul className={engels ? 'market-city-summaries market-city-single' : 'market-city-summaries'}>{data.cities.map(row=> <li key={row.city} data-active={row.city===selectedCity}>
             <h3>{CITY_NAMES[row.city]??row.city}</h3>
             {!row.available ? <p className="market-note">Выгрузка недоступна</p> : <>
               <strong>{pps(row.median_ppm2)}</strong>
-              <p>{formatNum(archived ? row.unique_offers : row.latest_offer_count ?? row.unique_offers)} {archived ? 'архивных объявл.' : 'объявл.'} · {formatNum(row.price_observations)} наблюдений</p>
+              <p>{formatNum(archived ? row.unique_offers : row.latest_offer_count ?? row.unique_offers)} {archived ? 'архивных объявл.' : engels ? 'объявл. без подтверждённого снятия' : 'объявл.'} · {formatNum(row.price_observations)} наблюдений</p>
               <p className="market-note">Данные до {radarDayLabel(row.last_day) ?? 'нет даты'}</p>
             </>}
           </li>)}</ul>
-          <p className="market-note">{archived ? 'Медиана архивных цен объявлений. Сколько квартир сейчас в продаже, неизвестно.' : 'Медиана по предложениям, не снятым к концу периода.'}</p>
+          <p className="market-note">{archived ? 'Медиана архивных цен объявлений. Сколько квартир сейчас в продаже, неизвестно.' : engels ? 'Медиана по объявлениям без подтверждённого снятия к концу периода. Сколько квартир осталось в продаже, неизвестно.' : 'Медиана по предложениям, не снятым к концу периода.'}</p>
         </section>
         {city?.available && details ? <>
           {!archived && <>
@@ -126,11 +136,11 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: 
           </>}
           <section className="market-section" aria-labelledby="market-distribution-title"><h2 id="market-distribution-title">Распределение цен · {CITY_NAMES[selectedCity]}</h2>
             <p className="market-note">{archived ? `Сохранённые цены из ${formatNum(details.distribution_count)} объявл. Общая цена квартиры, ₽.` :
-              `Последние наблюдения по ${formatNum(details.distribution_count)} предложениям, не снятым к концу периода. Общая цена квартиры, ₽.`}</p>
+              `Последние наблюдения по ${formatNum(details.distribution_count)} предложениям ${engels ? 'без подтверждённого снятия' : 'не снятым'} к концу периода. Общая цена квартиры, ₽.`}</p>
             {details.distribution_count>0 ? <ul className="market-distribution">{details.distribution.map(bin=><li key={bin.from}><span>{bin.to==null?`От ${formatNum(bin.from/1e6)} млн`:bin.from===0?`До ${formatNum(bin.to/1e6)} млн`:`${formatNum(bin.from/1e6)}–${formatNum(bin.to/1e6)} млн`}</span>
               <i aria-hidden="true"><i style={{width:`${100*bin.count/maximum}%`}}/></i><strong>{formatNum(bin.count)}</strong></li>)}</ul> : <p className="market-note">Нет датированных цен для распределения.</p>}
           </section>
-          {!archived && <section className="market-section" aria-labelledby="market-zones-title"><h2 id="market-zones-title">Статистика по зонам H3 · {CITY_NAMES[selectedCity]}</h2>
+          {!archived && (!engels || onOpenZone) && <section className="market-section" aria-labelledby="market-zones-title"><h2 id="market-zones-title">Статистика по зонам H3 · {CITY_NAMES[selectedCity]}</h2>
             <p className="market-note">Зоны сетки, не административные районы: достоверных границ районов в выгрузке нет. Показываем до 12 зон с наибольшим числом наблюдаемых предложений в текущем периоде.</p>
             {details.zones.length ? <ul className="market-zone-table" aria-label="Статистика по зонам H3">{details.zones.map(row=><li key={row.h3_index}>
               <div><strong>{row.latitude.toFixed(3)}, {row.longitude.toFixed(3)}</strong><span>{row.h3_index}</span></div><div><strong>{pps(row.median_ppm2)}</strong><span>{formatNum(row.count)} объявл. · {radarDayLabel(row.last_day)}</span></div>
@@ -139,7 +149,7 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive }: 
           </section>}
         </>:<p className="market-note" role="status">Детальная статистика выбранного города недоступна.</p>}
       </>)}
-    {archived && archive?.[90].end === '2026-11-26' && <section className="market-section" aria-labelledby="engels-december-title">
+    {localArchive?.[90].end === '2026-11-26' && <section className="market-section" aria-labelledby="engels-december-title">
       <h2 id="engels-december-title">Наблюдения за 2–8 декабря 2026 г.</h2>
       <p>Медиана цены предложения: <strong>{pps(december.median_ppm2)}</strong>. {formatNum(december.price_observations)} наблюдения за {december.period.observed_days} дней.</p>
       <p className="market-note">Это отдельная выборка. Выбор периода выше меняет только ноябрьский архив. По разнице медиан нельзя судить об изменении цен.</p>

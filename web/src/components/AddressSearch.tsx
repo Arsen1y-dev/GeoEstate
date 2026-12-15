@@ -7,6 +7,7 @@ export type { Place } from '../utils/addressSearch';
 
 interface Props {
   city: string;
+  lookupAvailable?: boolean;
   selectedLabel: string;
   suggestions: Place[];
   onOpenMap?: () => void;
@@ -27,7 +28,7 @@ const kinds: Record<PlaceKind, string> = {
   metro: 'Станция метро',
 };
 
-export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, initialQuery, onQueryChange }: Props) {
+export function AddressSearch({ city, lookupAvailable = true, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, initialQuery, onQueryChange }: Props) {
   const [query, setQuery] = useState(initialQuery ?? selectedLabel);
   const [places, setPlaces] = useState<{ city: string; rows: Place[] }>();
   const [open, setOpen] = useState(false);
@@ -37,6 +38,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
   useEffect(() => {
     const controller = new AbortController();
     setPlaces(undefined);
+    if (!lookupAvailable) { setState('error'); return; }
     setState('loading');
     fetch(`${import.meta.env.BASE_URL}locations/${city}.json`, { signal: controller.signal })
       .then(async (response) => {
@@ -57,7 +59,7 @@ export function AddressSearch({ city, selectedLabel, suggestions, onOpenMap, onS
         if (!controller.signal.aborted) setState('error');
       });
     return () => controller.abort();
-  }, [city]);
+  }, [city, lookupAvailable]);
 
   const accepted = useRef({ city, selectedLabel });
   useEffect(() => {

@@ -8,6 +8,7 @@ import {
   H3LayerResult,
   H3SliceType,
   ModelInfo,
+  CityModelSummary,
 } from './types';
 
 const BASE_PREFIX = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -34,6 +35,14 @@ export async function fetchModelInfo(city?: string): Promise<ModelInfo> {
   const res = await request(`${API_BASE}/model-info${query}`);
   if (!res.ok) throw new Error(`Failed to fetch model info: ${res.statusText}`);
   return res.json();
+}
+
+export async function fetchEngelsCapabilities(): Promise<CityModelSummary> {
+  const res = await request(`${API_BASE}/model-info?city=engels`);
+  if (!res.ok) throw new Error('Engels capabilities unavailable');
+  const data = await res.json();
+  if (!data || data.city !== 'engels') throw new Error('Invalid Engels capabilities');
+  return data;
 }
 
 export async function predictPrice(input: ApartmentInput): Promise<PredictionResult> {
@@ -171,6 +180,11 @@ export function fetchListingSnapshot(city: string, url: string, signal?: AbortSi
   return getCatalog<import('./types').ListingSnapshot>('listing', new URLSearchParams({ city, url }), signal);
 }
 
+export function fetchEngelsObservations(limit: number, offset: number, signal: AbortSignal) {
+  return getCatalog<{ items: import('./types').ListingSnapshot[]; total: number }>('engels-observations',
+    new URLSearchParams({ limit: String(limit), offset: String(offset) }), signal);
+}
+
 export function fetchNearby(input: ApartmentInput, listing?: import('./types').ListingReference, signal?: AbortSignal) {
   const query = new URLSearchParams({ city: input.city ?? 'moscow', latitude: String(input.latitude), longitude: String(input.longitude),
     area: String(input.area_total), rooms: String(input.rooms) });
@@ -240,11 +254,14 @@ const countValue = (value: unknown) => Number.isInteger(value) && Number(value) 
 const nullableMetric = (value: unknown) => value == null || finiteValue(value);
 const dateValue = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
 
-export async function fetchMarketAnalytics(city: string, period: number, signal: AbortSignal) {
-  const response = await fetch(`${API_BASE}/market-analytics?${new URLSearchParams({ city, period: String(period) })}`, { signal });
+export async function fetchMarketAnalytics(city: string, period: number, signal: AbortSignal, scope?: 'live' | 'historical_only') {
+  const query = new URLSearchParams({ city, period: String(period) });
+  if (city === 'engels' && scope === 'live') query.set('observation_scope', scope);
+  const response = await fetch(`${API_BASE}/market-analytics?${query}`, { signal });
   if (!response.ok) throw new Error('Analytical sample unavailable');
   const data = await response.json() as import('./types').MarketAnalyticsResult;
   const historicalOnly = data?.observation_scope === 'historical_only';
+  if (scope && data?.observation_scope !== scope) throw new Error('Unexpected observation scope');
   if (!Array.isArray(data?.cities) || (historicalOnly && (city !== 'engels' || data.availability_evaluated !== false)) || (data.start != null && !dateValue(data.start)) || (data.end != null && !dateValue(data.end))
     || data.cities.some(row => !row || typeof row.city !== 'string' || typeof row.available !== 'boolean'
       || !Array.isArray(row.series) || !row.series.every(point => point && dateValue(point.day) && countValue(point.count)

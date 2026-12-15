@@ -7,7 +7,7 @@ import { useFavoriteEstimates, setEstimateFavorite, undoFavoriteEstimate, type F
 import { externalOfferUrl, mapCoordinates, offerKey, radarTimestampLabel, SOURCE_NAMES } from '../utils/radar';
 import { formatDecimal, formatRub } from '../utils/format';
 import { observationDate } from '../utils/valuationPresentation';
-import { addressMatchesMarket, cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable } from '../utils/cities.mjs';
+import { addressMatchesMarket, cityForecastAvailable, cityLiveMarketAvailable, cityMapAvailable } from '../utils/cities.mjs';
 import { CITY_NAMES } from '../utils/marketSections';
 import './market-sections.css';
 
@@ -48,10 +48,15 @@ function PriceTracking({ offer, status, item, failed, review }: { offer: SavedLi
 }
 
 export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesProps) {
-  const offers = useFavoriteOffers(), estimates = useFavoriteEstimates();
+  const allOffers = useFavoriteOffers(), allEstimates = useFavoriteEstimates();
   const { actions: { setActiveTab }, meta, state: { selectedCity } } = useGeoEstate();
+  const engels = selectedCity === 'engels';
+  const offers = useMemo(() => engels ? allOffers.filter(entry => entry.offer.city === 'engels') : allOffers, [engels, allOffers]);
+  const estimates = useMemo(() => engels ? allEstimates.filter(entry => entry.estimate.input.city === 'engels') : allEstimates, [engels, allEstimates]);
   const marketMapAvailable = cityMapAvailable(selectedCity, meta.modelInfo);
-  const engelsObservations = cityMarketAvailable('engels', meta.modelInfo) && !cityArchiveOnly('engels', meta.modelInfo) && offers.some(entry => entry.offer.city === 'engels');
+  const liveMarket = cityLiveMarketAvailable(selectedCity, meta.modelInfo);
+  const engelsObservations = cityLiveMarketAvailable('engels', meta.modelInfo) && offers.some(entry => entry.offer.city === 'engels');
+  const forecastAvailable = cityForecastAvailable(selectedCity, meta.modelInfo);
   const currentOffers = useRef(offers);
   currentOffers.current = offers;
   const returnRow = useRef<HTMLLIElement>(null);
@@ -76,9 +81,9 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   const comparisonOrder = useRef<string[]>([]);
   const removalOrder = useRef<Record<'offer' | 'estimate', string[]>>({ offer:[], estimate:[] });
   const emptyActions = (kind: 'offer' | 'estimate') => kind === 'offer'
-    ? <button type="button" className="control-button" onClick={() => setActiveTab(selectedCity === 'engels' ? (marketMapAvailable ? 'map' : 'analytics') : 'anomalies')}>
-      {selectedCity === 'engels' ? (marketMapAvailable ? 'Открыть карту рынка' : 'Открыть архив цен') : 'Открыть радар'}</button>
-    : <button type="button" className="control-button" onClick={() => setActiveTab('calculator')}>Оценить квартиру</button>;
+    ? <button type="button" className="control-button" onClick={() => setActiveTab(engels && !liveMarket ? 'analytics' : 'anomalies')}>
+      {engels && !liveMarket ? 'Открыть аналитику' : 'Открыть радар'}</button>
+    : forecastAvailable ? <button type="button" className="control-button" onClick={() => setActiveTab('calculator')}>Оценить квартиру</button> : null;
   useEffect(() => {
     if (!visible) setCompareOpen(false);
   }, [visible]);
@@ -139,7 +144,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
     return ()=>{ disposed = true; controller.abort(); window.clearTimeout(timer); };
   // Observations are fetched upon opening the view or retrying, not when
   // comparing, removing or undoing locally saved items.
-  },[visible,refresh,engelsObservations]);
+  },[visible,refresh,engelsObservations,engels]);
 
   const review = useMemo(() => {
     const changes = [], baselines = [];
@@ -186,17 +191,17 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   const removeFavorite = (entry: FavoriteOffer | FavoriteEstimate) => {
     const kind = 'offer' in entry ? 'offer' : 'estimate';
     const key = `${kind}:${entry.key}`;
-    const rows = kind === 'offer' ? offers : estimates;
+    const rows = kind === 'offer' ? allOffers : allEstimates;
     if (!removed.some(row => row.kind === kind)) removalOrder.current[kind] = rows.map(row => row.key);
     const comparisonIndex = picked.indexOf(key);
     if (comparisonIndex >= 0 && !removed.some(row => row.comparisonIndex >= 0)) comparisonOrder.current = picked;
     const common = { key, expires: Date.now() + UNDO_MS, comparisonIndex };
     if ('offer' in entry) {
-      const position = favoritePosition(offers, entry.key);
+      const position = favoritePosition(allOffers, entry.key);
       setRemoved(previous => [...previous.filter(row => row.key !== key), { ...common, position, kind:'offer', entry }]);
       setOfferFavorite(entry.offer, entry.offer.city ?? '', false);
     } else {
-      const position = favoritePosition(estimates, entry.key);
+      const position = favoritePosition(allEstimates, entry.key);
       setRemoved(previous => [...previous.filter(row => row.key !== key), { ...common, position, kind:'estimate', entry }]);
       setEstimateFavorite(entry.estimate, false);
     }
@@ -205,8 +210,8 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   };
   const undo = (row: RemovedFavorite) => {
     const order = removalOrder.current[row.kind];
-    if (row.kind === 'offer') undoFavoriteOffer(row.entry, order.includes(row.entry.key) ? favoritePosition(offers,row.entry.key,order) : row.position);
-    else undoFavoriteEstimate(row.entry, order.includes(row.entry.key) ? favoritePosition(estimates,row.entry.key,order) : row.position);
+    if (row.kind === 'offer') undoFavoriteOffer(row.entry, order.includes(row.entry.key) ? favoritePosition(allOffers,row.entry.key,order) : row.position);
+    else undoFavoriteEstimate(row.entry, order.includes(row.entry.key) ? favoritePosition(allEstimates,row.entry.key,order) : row.position);
     setRemoved(previous => previous.filter(item => item.key !== row.key));
     if (row.comparisonIndex >= 0) {
       const original = comparisonOrder.current;
@@ -280,7 +285,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
     </details>}
     {noItems ? <section className="market-section favorite-empty">
       <h2>Пока ничего не сохранено</h2>
-      <p className="market-note">{selectedCity === 'engels' ? (marketMapAvailable ? 'Сохраните объявление из своего города на карте рынка.' : 'Сохранение объявлений из Энгельса станет доступно после подключения слоя карты.') : 'Сохраните объявление в радаре или добавьте оценку после расчёта.'}</p>
+      <p className="market-note">{engels ? (liveMarket ? 'Сохраните объявление Энгельса из радара.' : 'Новые наблюдения рынка Энгельса недоступны.') : 'Сохраните объявление в радаре или добавьте оценку после расчёта.'}</p>
       <div className="favorite-actions">{emptyActions('offer')}{emptyActions('estimate')}</div>
     </section> : <>
     <section className="market-section" aria-labelledby="favorite-offers-title"><div className="favorite-list-head"><h2 id="favorite-offers-title">Сохранённые объявления</h2>
@@ -289,16 +294,16 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
         <ul className="favorite-list">{offers.map(entry=>{
           const { key, offer, savedAt } = entry;
           const link=externalOfferUrl(offer.url), city=offer.city??'moscow';
-          const scoped = addressMatchesMarket(city, offer.address) && cityMarketAvailable(city, meta.modelInfo);
+          const scoped = addressMatchesMarket(city, offer.address) && cityLiveMarketAvailable(city, meta.modelInfo);
           const wasRequested = returnTrail && isSameOffer(offer, returnTrail.offer, city);
           return <li key={key} data-testid="favorite-offer" data-offer-id={offer.offer_id} data-source={offer.source}
             data-city={city} ref={node => { setRow(`offer:${key}`,node); if (wasRequested) returnRow.current = node; }} tabIndex={-1}>
-            <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{scoped ? CITY_NAMES[city] : 'Ранее сохранённое объявление'} · {offer.rooms===0?'Студия':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p></div>
+            <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{scoped ? CITY_NAMES[city] : 'Ранее сохранённое объявление'} · {offer.rooms===0?'Студия':offer.rooms==null?'Комнаты не указаны':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p></div>
               <div><p className="market-note">Сохранённая цена предложения</p><strong>{formatRub(offer.actual_price)}</strong><p className="market-note">Сохранено {observationDate(savedAt)}</p></div></div>
-            {scoped && !cityArchiveOnly(city, meta.modelInfo) ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
+            {scoped ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>
               : <p className="market-note">Для этого сохранённого снимка новые городские наблюдения недоступны.</p>}
             <div className="favorite-actions">{rowCheckbox(`offer:${key}`,offer.address)}
-              {scoped && cityMapAvailable(city, meta.modelInfo) && mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
+              {scoped && (!engels || marketMapAvailable) && cityMapAvailable(city, meta.modelInfo) && mapCoordinates(offer,city)&&<button type="button" className="control-button" onClick={()=>onMap(offer)}><MapPin size={16}/> На карте</button>}
               {link&&<a href={link} target="_blank" rel="noopener noreferrer" className="link-action">На площадку <ArrowUpRight size={15}/></a>}
               <button type="button" className="control-button favorite-remove" onClick={()=>removeFavorite(entry)} aria-label={`Удалить объявление: ${offer.address}`}><Trash2 size={16}/> Удалить</button>
             </div>

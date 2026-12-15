@@ -10,18 +10,25 @@ export function cityMarketAvailable(city, info) {
   return city !== 'engels' || info?.cities?.engels?.market_supported === true;
 }
 
-export function cityArchiveOnly(city, info) {
-  return city === 'engels' && info?.cities?.engels?.market_observation_scope === 'historical_only';
+// A published archive is not permission to request individual market cards.
+export function cityLiveMarketAvailable(city, info) {
+  return city !== 'engels' || cityMarketAvailable(city, info) && info.cities.engels.live_market_supported === true;
+}
+
+export function cityArchiveAvailable(city, info) {
+  const entry = info?.cities?.engels;
+  return city === 'engels' && entry?.market_supported === true &&
+    (entry.archival_market_supported === true || entry.market_observation_scope === 'historical_only');
 }
 
 export function cityMapAvailable(city, info) {
-  return city !== 'engels' || cityMarketAvailable(city, info) && !cityArchiveOnly(city, info) && info.cities.engels.map_supported === true;
+  return city !== 'engels' || cityLiveMarketAvailable(city, info) && info.cities.engels.map_supported === true;
 }
 
 export function cityForecastAvailable(city, info) {
   if (city !== 'engels') return true;
   const entry = info?.cities?.engels;
-  return !cityArchiveOnly(city, info) && entry?.market_supported === true && entry.forecast_supported === true && entry.trained_city === 'engels';
+  return cityLiveMarketAvailable(city, info) && entry.forecast_supported === true && entry.trained_city === 'engels';
 }
 
 export function hasMetro(city) {
@@ -34,6 +41,6 @@ export function isEngelsAddress(label) {
 
 export function addressMatchesMarket(city, label) {
   if (city === 'saratov') return !isEngelsAddress(label);
-  if (city === 'engels') return !label.split(',').some(part => /^(?:город\s+|г\.?\s*)?саратов$/iu.test(part.trim()));
+  if (city === 'engels') return !label.split(',').some(part => /^(?:город\s+|г\.?\s*)?саратов(?:$|\s)/iu.test(part.trim()));
   return true;
 }

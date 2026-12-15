@@ -39,19 +39,26 @@ async function fixture(page, capability, calls, configuration={}) {
     }
     if(path==='/health') return route.fulfill({json:{status:'healthy',model_loaded:true}});
     if(path.endsWith('/model-info')) {
-      const send = () => route.fulfill({json:{cities:{saratov:{trained_city:'saratov'}, ...(capability?{engels:capability}:{})}}});
+      const send = () => route.fulfill({json:city === 'engels' ? {city,...capability} : {cities:{saratov:{trained_city:'saratov'}, ...(capability?{engels:capability}:{})}}});
       return configuration.slowModelInfo ? new Promise(resolve=>setTimeout(resolve,300)).then(send) : send();
     }
     if(path.endsWith('/locations/engels.json')) return configuration.missingIndex ? route.fulfill({status:404}) : route.fulfill({json:[place(a),place(b),place(foreign)]});
     if(path.endsWith('/locations/saratov.json')) return route.fulfill({json:[place(a),place(foreign)]});
     if(path.endsWith('/valuation-catalog/building')) return route.fulfill({json:{}});
-    if(path.endsWith('/valuation-catalog/listing')) return route.fulfill({json:neighbor});
+    if(path.endsWith('/valuation-catalog/listing')) return route.fulfill({json:configuration.lookupRecord || neighbor});
+    if(path.endsWith('/valuation-catalog/engels-observations')) {
+      assert.equal(city,null);
+      const offset=Number(url.searchParams.get('offset')), limit=Number(url.searchParams.get('limit'));
+      const rows=configuration.observations || [first,second];
+      return route.fulfill({json:{total:rows.length,items:rows.slice(offset,offset+limit)}});
+    }
     if(path.endsWith('/market-map/layers')) return route.fulfill({json:{type:'FeatureCollection',city:configuration.foreignLayer?'saratov':city,
       resolution:8,features:[region],listings_count:2,observed_at:cityStamp}});
     if(path.includes('/market-map/areas/')) return route.fulfill({json:{items:[first,second,neighbor],total:3,observed_at:cityStamp}});
     if(path.endsWith('/market-analytics')) {
       const body=analytics(configuration.foreignAnalytics?'saratov':city,Number(url.searchParams.get('period')));
-      if (configuration.archival && city === 'engels') {
+      if (city === 'engels' && url.searchParams.get('observation_scope') === 'live' && !configuration.wrongScope) body.observation_scope='live';
+      if (configuration.archival && city === 'engels' && !body.observation_scope) {
         body.observation_scope='historical_only';
         body.availability_evaluated=false;
         body.cities=[{...body.cities[0], latest_offer_count:null, appeared:null, withdrawn:null,
@@ -68,11 +75,12 @@ async function fixture(page, capability, calls, configuration={}) {
     return route.continue();
   });
 }
-const allowed={market_supported:true,map_supported:true,forecast_supported:false,trained_city:null};
+const allowed={market_supported:true,live_market_supported:true,map_supported:true,forecast_supported:false,trained_city:null};
 const nav=(page,name)=>page.getByRole('navigation',{name:'Основная навигация'}).getByRole('button',{name,exact:true});
 const choose=(page,city)=>page.getByLabel('Выбор города').selectOption(city);
 const heading=(page,name)=>page.getByRole('heading',{name,exact:true});
 const noForecast=page=>page.getByText('Для Энгельса пока нет проверенной модели оценки.',{exact:true});
+const notMetadata=q=>!q.path.endsWith('/model-info');
 const noWrites=calls=>assert(!calls.some(q=>q.method!=='GET' || /\/predict$|\/explain$/.test(q.path)));
 async function setup(browser, viewport, capability, config) {
   const page=await browser.newPage({viewport,reducedMotion:'reduce'}), calls=[], errors=[];
@@ -120,7 +128,7 @@ async function checkBaseMap(page) {
       assert.equal(new URL(off.page.url()).searchParams.get('city'),'engels');
       await nav(off.page,'Аналитика').click();
       await off.page.getByText('Архив цен Энгельса недоступен.').waitFor();
-      assert(!off.calls.some(q=>q.city || q.path.includes('market-map') || q.path.includes('/locations/')));
+      assert(!off.calls.filter(notMetadata).some(q=>q.city || q.path.includes('market-map') || q.path.includes('/locations/')));
       assert.deepEqual(off.errors,[]);
     } finally { await off.page.context().close(); }
     const offline = { tilesOffline:true };
@@ -139,17 +147,18 @@ async function checkBaseMap(page) {
       await empty.page.goto(new URL('?section=assessment&city=engels',base).href);
       await noForecast(empty.page).waitFor();
       await empty.page.getByText('Для Энгельса пока нет подтверждённого адресного индекса.').waitFor();
-      await empty.page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
-      await empty.page.getByText('Архивные наблюдения цен объявлений. Актуальность предложений не проверялась.').waitFor();
+      await empty.page.getByRole('button',{name:'Смотреть объявления',exact:true}).click();
+      await heading(empty.page,'Последние наблюдения').waitFor();
       await nav(empty.page,'Карта').click();
       await empty.page.getByText('Слой рынка Энгельса пока недоступен.').waitFor();
       assert(!empty.calls.some(q=>q.path.includes('market-map')));
       await nav(empty.page,'Аналитика').click();
-      await empty.page.getByText(/Для Энгельса нет подтверждённой статистики/).waitFor();
+      await empty.page.getByRole('alert').filter({hasText:'Не удалось загрузить аналитику'}).waitFor();
       noWrites(empty.calls); assert.deepEqual(empty.errors,[]);
     } finally { await empty.page.context().close(); }
-    const historical=await setup(browser,{width:390,height:844},{...allowed,map_supported:false,
-      archival_market_supported:true, market_observation_scope:'historical_only', archival_price_observations:12,
+    const historical=await setup(browser,{width:390,height:844},{...allowed,map_supported:true,
+      // Legacy API can describe an archive, but only the new explicit flag opens cards.
+      live_market_supported:undefined,archival_market_supported:true, market_observation_scope:'historical_only', archival_price_observations:12,
       archival_first_day:'2026-11-08', archival_last_day:'2026-11-09'},
       {missingIndex:true,archival:true});
     try {
@@ -166,10 +175,38 @@ async function checkBaseMap(page) {
       assert.match(await archive.innerText(),/9 нояб\./);
       assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
       assert(!await archive.getByText(/не снятым к концу периода/).count());
-      assert(historical.calls.filter(q=>q.city).every(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
+      assert(historical.calls.filter(notMetadata).filter(q=>q.city).every(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
       noWrites(historical.calls); assert.deepEqual(historical.errors,[]);
       console.log(`PASS ${engine}: historical-only nullable operational metrics, archival sample/dates/chart, no active stock or listing lookup`);
     } finally { await historical.page.context().close(); }
+    const bad = {wrongScope:true,archival:true,observations:[first,neighbor],staticArchive:'published'};
+    const mixed=await setup(browser,{width:390,height:844},allowed,bad);
+    try {
+      const {page,calls,errors}=mixed;
+      await page.goto(new URL('?section=radar&city=engels',base).href);
+      await page.getByRole('alert').filter({hasText:'Не удалось загрузить объявления'}).waitFor();
+      assert.equal(await page.getByTestId('engels-observation').count(),0);
+      bad.observations=[first];
+      await page.getByRole('button',{name:'Повторить'}).click();
+      await page.getByTestId('engels-observation').waitFor();
+      assert.equal(await page.getByText(neighbor.address,{exact:true}).count(),0);
+      await nav(page,'Аналитика').click();
+      await page.getByRole('alert').filter({hasText:'Не удалось загрузить аналитику'}).waitFor();
+      assert.equal(await heading(page,'Наблюдения рынка · Энгельс').count(),0);
+      await page.getByRole('button',{name:'Архив цен',exact:true}).click();
+      await heading(page,'Архив цен · Энгельс').waitFor();
+      noWrites(calls); assert.deepEqual(errors,[]);
+    } finally { await mixed.page.context().close(); }
+    const noRecent = await setup(browser,{width:390,height:844},{...allowed,map_supported:false},{observations:[]});
+    try {
+      const {page,calls,errors}=noRecent;
+      await page.goto(new URL('?section=radar&city=engels',base).href);
+      await page.getByRole('status').filter({hasText:'За последние 24 часа подтверждённых объявлений нет.'}).waitFor();
+      await page.getByRole('button',{name:'Посмотреть историю цен'}).click();
+      await heading(page,'Наблюдения рынка · Энгельс').waitFor();
+      assert(calls.some(q=>q.path.endsWith('/model-info') && q.city==='engels'));
+      noWrites(calls); assert.deepEqual(errors,[]);
+    } finally { await noRecent.page.context().close(); }
     const { publishedEngelsArchive } = await import('./engels-archive.fixture.mjs');
     const invalid = publishedEngelsArchive();
     invalid.periods[90].cities[0].series[0].offer_id = 'not-aggregate';
@@ -182,15 +219,15 @@ async function checkBaseMap(page) {
         assert.equal(await blocked.page.getByTestId('market-analytics').count(),0);
         await blocked.page.getByRole('button',{name:'Карта Энгельса'}).click();
         await checkBaseMap(blocked.page);
-        assert(!blocked.calls.some(q=>q.city || q.path.includes('/locations/')));
+        assert(!blocked.calls.filter(notMetadata).some(q=>q.city || q.path.includes('/locations/')));
         assert.deepEqual(blocked.errors,[]);
       } finally { await blocked.page.context().close(); }
     }
     const unrelated = await setup(browser,{width:390,height:844},allowed,{staticArchive:publishedEngelsArchive(),slowModelInfo:true});
     try {
       await unrelated.page.goto(new URL('?section=analytics&city=engels',base).href);
-      await heading(unrelated.page,'Архив цен · Энгельс').waitFor();
-      assert(await unrelated.page.getByText(/7 объявл.*12 наблюдений/).isVisible());
+      await heading(unrelated.page,'Наблюдения рынка · Энгельс').waitFor();
+      assert(await unrelated.page.getByText(/7 объявл.*без подтверждённого снятия.*12 наблюдений/).isVisible());
       assert(unrelated.calls.some(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
       assert.deepEqual(unrelated.errors,[]);
     } finally { await unrelated.page.context().close(); }
@@ -223,7 +260,7 @@ async function checkBaseMap(page) {
         await page.waitForFunction(()=>new URL(location.href).searchParams.get('period')==='7');
         assert.equal(await snapshot.innerText(),text);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
-        assert(!calls.some(q=>q.city || q.path.includes('/locations/')));
+        assert(!calls.filter(notMetadata).some(q=>q.city || q.path.includes('/locations/')));
         noWrites(calls); assert.deepEqual(errors,[]);
         console.log(`PASS ${engine} ${width}px: published room medians, no overflow during lazy load or settled assessment`);
       } finally { resume(); await release.page.context().close(); }
@@ -263,6 +300,13 @@ async function checkBaseMap(page) {
         await page.getByText('Не удалось подтвердить, что объявление относится к выбранному городу.').waitFor();
         assert.equal(await loc.inputValue(),a);
         await nav(page,'Радар').click(); await page.getByText(/Предложения «ниже оценки» не показываем/).waitFor();
+        const radarRow = page.getByTestId('engels-observation').filter({hasText:a});
+        await radarRow.getByRole('button',{name:'На карте',exact:true}).click();
+        await page.getByText('Наблюдение из радара',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'Назад к объявлению'}).click();
+        await radarRow.waitFor();
+        assert(await radarRow.evaluate(el=>el===document.activeElement || el.contains(document.activeElement)) ||
+          await page.waitForFunction(()=>document.activeElement?.matches('[data-testid=engels-observation]')));
         assert(!calls.slice(marker).some(q=>q.path.endsWith('/offer-radar')));
         await nav(page,'Карта').click(); await heading(page,'Карта рынка').waitFor();
         await page.getByText(/Границы внутригородских районов Энгельса не подтверждены/).waitFor();
@@ -294,7 +338,7 @@ async function checkBaseMap(page) {
         assert.equal(new URL(page.url()).searchParams.get('city'),'engels');
         await page.reload(); await rows.first().waitFor();
         assert.equal(await rows.count(),2);
-        await nav(page,'Аналитика').click(); await heading(page,'Архив цен · Энгельс').waitFor();
+        await nav(page,'Аналитика').click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
         assert.equal(await page.locator('.market-report').getByText('Москва',{exact:true}).count(),0);
         assert(calls.some(q=>q.path.endsWith('/offer-radar/observations')&&q.city==='engels'));
         assert(calls.slice(marker).every(q=>q.city==null || q.city==='engels'), 'A selected Engels view must not fetch another city');
@@ -308,6 +352,67 @@ async function checkBaseMap(page) {
         noWrites(calls); assert.deepEqual(errors,[]);
         console.log(`PASS ${engine} ${width}px: separate locality/capability, map+analytics, genuine prices in favorites, Back, reload, no other city or inference`);
       } finally { await page.context().close(); }
+      const observations = Array.from({length:22},(_,i)=>({ ...listing(9000+i,`Энгельс, Лесная улица, ${i+1}`,4_300_000+i*21_000),
+        latitude:null,longitude:null,rooms:i === 0 ? null : 2 }));
+      const withArchive = await setup(browser,{width,height},{...allowed,map_supported:false,archival_market_supported:true},
+        {staticArchive:'published',observations,lookupRecord:observations[0]});
+      try {
+        const {page,calls,errors}=withArchive;
+        await page.addInitScript(({address,url,observed}) => {
+          const key='geoestate-favorite-offers-v1';
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([{
+            key:'saratov:yandex:8001',savedAt:Date.now(),offer:{city:'saratov',source:'yandex',offer_id:'8001',address,url,
+              actual_price:5_500_000,predicted_price:7_000_000,undervalued_pct:21,rooms:2,area_total:47,
+              is_closed:false,price_observed_at:observed},
+          }]));
+        }, {address:neighbor.address,url:neighbor.url,observed:cityStamp});
+        await page.goto(new URL('?section=radar&city=engels',base).href);
+        const cards=page.getByTestId('engels-observation');
+        await cards.first().waitFor();
+        assert.equal(await cards.count(),20);
+        assert.match(await cards.first().innerText(),/4\s?300\s?000 ₽/);
+        assert.match(await cards.first().innerText(),/Комнаты не указаны/);
+        assert.equal(await page.getByRole('button',{name:'На карте',exact:true}).count(),0);
+        assert.equal(await page.getByText(/Прогноз модели|Оценить квартиру/).count(),0);
+        await cards.first().getByRole('button',{name:/В избранном/}).click();
+        await page.getByRole('button',{name:'Дальше',exact:true}).click();
+        await cards.first().getByText('Энгельс, Лесная улица, 21',{exact:true}).waitFor();
+        assert.equal(await cards.count(),2);
+        assert(calls.some(q=>q.path.endsWith('/engels-observations') && q.params.get('offset')==='20' && q.params.get('limit')==='20'));
+        await nav(page,'Избранное').click();
+        const saved=page.getByTestId('favorite-offer');
+        await saved.getByText('Энгельс, Лесная улица, 1',{exact:true}).waitFor();
+        assert.equal(await saved.count(),1);
+        assert.equal(await page.getByText(neighbor.address,{exact:true}).count(),0);
+        assert.equal(await saved.getByRole('button',{name:'На карте',exact:true}).count(),0);
+        const record=await page.evaluate(()=>JSON.parse(localStorage.getItem('geoestate-favorite-offers-v1'))[0].offer);
+        assert(!('latitude' in record) && !('longitude' in record) && !('predicted_price' in record));
+        await page.reload(); await saved.getByText('Энгельс, Лесная улица, 1',{exact:true}).waitFor();
+        await nav(page,'Карта').click(); await checkBaseMap(page);
+        assert(!calls.some(q=>q.path.includes('/market-map/') || q.path.includes('/locations/engels')));
+        await nav(page,'Аналитика').click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
+        assert.equal(await page.getByRole('heading',{name:/Статистика по зонам H3/}).count(),0);
+        assert(calls.some(q=>q.city==='engels'&&q.path.endsWith('/market-analytics')&&q.params.get('observation_scope')==='live'));
+        await page.getByRole('button',{name:'Архив цен',exact:true}).click(); await heading(page,'Архив цен · Энгельс').waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('scope'),'archive');
+        assert(await heading(page,'Наблюдения за 2–8 декабря 2026 г.').isVisible());
+        await page.reload(); await heading(page,'Архив цен · Энгельс').waitFor();
+        await page.getByRole('button',{name:'Новые наблюдения',exact:true}).click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
+        assert.equal(await heading(page,'Наблюдения за 2–8 декабря 2026 г.').count(),0);
+        await nav(page,'Оценка').click(); await noForecast(page).waitFor();
+        assert.match(await page.locator('.price-scene[data-city=engels] .price-photo').evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/residence-engels.webp/);
+        assert.equal(await page.getByRole('link',{name:'CC BY-SA 4.0'}).count(),1);
+        await page.getByText('Вставить ссылку на объявление',{exact:true}).click();
+        await page.locator('#calc-listing-url').fill(observations[0].url);
+        await page.getByRole('button',{name:'Заполнить из объявления'}).click();
+        await page.getByText('Параметры взяты из локальной выгрузки.').waitFor();
+        await page.waitForFunction(address=>document.querySelector('#calc-location')?.value===address, observations[0].address);
+        assert.equal(await page.getByRole('button',{name:'Оценить квартиру',exact:true}).count(),0);
+        assert(!calls.some(q=>q.city && q.city!=='engels'),JSON.stringify(calls));
+        noWrites(calls); assert.deepEqual(errors,[]);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+        console.log(`PASS ${engine} ${width}px: separate live/archive analytics, 20-row pages, stored offer without forecast or pin`);
+      } finally { await withArchive.page.context().close(); }
       const fallback = await setup(browser,{width,height},null,{staticArchive:publishedEngelsArchive()});
       try {
         const {page,calls,errors}=fallback;
@@ -321,7 +426,7 @@ async function checkBaseMap(page) {
         assert.equal(await page.locator('#calc-area:visible').count(),0);
         await page.getByText(/Медиана в архиве:/).waitFor();
         assert.equal(await page.locator('.engels-rooms').count(),0);
-        assert(!calls.slice(switchMarker).some(q=>q.city || q.path.includes('/locations/')));
+        assert(!calls.slice(switchMarker).filter(notMetadata).some(q=>q.city || q.path.includes('/locations/')));
         await page.goBack();
         await page.waitForFunction(()=>document.querySelector('#calc-area')?.value==='59' && document.querySelector('#city-selector').value==='saratov');
         await page.goForward();

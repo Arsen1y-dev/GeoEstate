@@ -276,8 +276,9 @@ export interface TopFeatureEntry {
 export interface CityModelSummary {
   trained_city?: string | null;
   market_supported?: boolean;
+  live_market_supported?: boolean;
   archival_market_supported?: boolean;
-  market_observation_scope?: 'historical_only';
+  market_observation_scope?: 'historical_only' | null;
   archival_price_observations?: number;
   archival_first_day?: string | null;
   archival_last_day?: string | null;
@@ -410,7 +411,7 @@ export interface MarketAnalyticsCity {
   series: MarketAnalyticsDay[];
 }
 export interface MarketAnalyticsResult {
-  observation_scope?: 'historical_only';
+  observation_scope?: 'historical_only' | 'live';
   availability_evaluated?: boolean;
   start: string | null;
   end: string | null;

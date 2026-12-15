@@ -1,5 +1,5 @@
 import { Map, House, Radar, BarChart3, Heart, BookOpen, MapPin, Sun, Moon, ChevronDown } from 'lucide-react';
-import { cityForecastAvailable, cityMarketAvailable } from '../utils/cities.mjs';
+import { cityArchiveAvailable, cityForecastAvailable, cityLiveMarketAvailable } from '../utils/cities.mjs';
 import { useGeoEstate, type TabId } from '../context/GeoEstateContext';
 
 const sections = [
@@ -18,9 +18,13 @@ function preload(section: (typeof sections)[number]) {
 export function Navbar() {
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, isBackendHealthy, isDarkMode } = state;
-  const archiveCity = selectedCity === 'engels' && !!meta.engelsArchive;
-  const status = selectedCity === 'engels' && !cityForecastAvailable(selectedCity, meta.modelInfo)
-    ? archiveCity || cityMarketAvailable(selectedCity, meta.modelInfo) ? 'Энгельс: карта и архив цен, без оценки квартир' : 'Энгельс: карта города, без оценки квартир'
+  const engels = selectedCity === 'engels';
+  const forecast = cityForecastAvailable(selectedCity, meta.modelInfo);
+  const liveMarket = engels && cityLiveMarketAvailable(selectedCity, meta.modelInfo);
+  const archiveCity = engels && (!!meta.engelsArchive || cityArchiveAvailable(selectedCity, meta.modelInfo));
+  const status = engels && !forecast
+    ? liveMarket ? 'Энгельс: наблюдения рынка без оценки квартир'
+      : archiveCity ? 'Энгельс: карта и архив цен, без оценки квартир' : 'Энгельс: карта города, без оценки квартир'
     : isBackendHealthy ? 'Сервис оценки доступен' : 'Нет связи с сервисом оценки';
   const theme = isDarkMode ? 'Включить светлую тему' : 'Включить тёмную тему';
 
@@ -57,7 +61,7 @@ export function Navbar() {
           <button type="button" onClick={actions.toggleDarkMode} title={theme} aria-label={theme} className="theme-control">
             {isDarkMode ? <Sun size={18} strokeWidth={1.75} /> : <Moon size={18} strokeWidth={1.75} />}
           </button>
-          <span role="status" title={status} aria-label={status} className="service-dot" data-online={isBackendHealthy && (selectedCity !== 'engels' || cityForecastAvailable(selectedCity, meta.modelInfo))} />
+          <span role="status" title={status} aria-label={status} className="service-dot" data-online={liveMarket || isBackendHealthy && forecast} />
         </div>
       </div>
     </header>

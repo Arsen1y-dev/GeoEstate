@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cityArchiveOnly, cityForecastAvailable, cityMapAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
+import { cityArchiveAvailable, cityForecastAvailable, cityLiveMarketAvailable, cityMapAvailable, cityMarketAvailable, addressMatchesMarket, isEngelsAddress } from '../src/utils/cities.mjs';
 import { readDashboardRoute, offerIdentity, routeSearch } from '../src/utils/dashboardRoute.ts';
 import { readValuationDraft, writeValuationDraft } from '../src/utils/valuationDraft.ts';
 
@@ -11,7 +11,7 @@ test('Engels retains its own URL, review and capability without inheriting Sarat
   assert.equal(offerIdentity({city:'engels',source:'yandex',offer_id:'71'},'saratov').city,'engels');
   assert.equal(cityMarketAvailable('engels',null),false);
   assert.equal(cityForecastAvailable('engels',{cities:{saratov:{forecast_supported:true}}}),false);
-  const auth = { cities:{engels:{market_supported:true,forecast_supported:true,trained_city:'saratov'}} };
+  const auth = { cities:{engels:{market_supported:true,live_market_supported:true,forecast_supported:true,trained_city:'saratov'}} };
   assert.equal(cityMarketAvailable('engels',auth),true);
   assert.equal(cityMapAvailable('engels',auth),false);
   assert.equal(cityMapAvailable('engels',{cities:{engels:{market_supported:false,map_supported:true}}}),false);
@@ -20,10 +20,20 @@ test('Engels retains its own URL, review and capability without inheriting Sarat
   assert.equal(cityForecastAvailable('saratov',null),true);
   assert.equal(cityMarketAvailable('engels',{cities:{engels:{market_supported:'true'}}}),false);
   const archive={cities:{engels:{market_supported:true,map_supported:true,forecast_supported:true,trained_city:'engels',market_observation_scope:'historical_only'}}};
-  assert(cityArchiveOnly('engels',archive));
+  assert(cityArchiveAvailable('engels',archive));
+  assert(!cityLiveMarketAvailable('engels',archive));
   assert(cityMarketAvailable('engels',archive));
   assert(!cityMapAvailable('engels',archive));
   assert(!cityForecastAvailable('engels',archive));
+  const both = {cities:{engels:{...archive.cities.engels,live_market_supported:true,forecast_supported:false}}};
+  assert(cityArchiveAvailable('engels',both));
+  assert(cityLiveMarketAvailable('engels',both));
+  assert(cityMapAvailable('engels',both));
+  assert(!cityForecastAvailable('engels',both));
+  assert(!cityLiveMarketAvailable('engels',{cities:{engels:{market_supported:true,live_market_supported:'true'}}}));
+  assert.equal(routeSearch(readDashboardRoute('?section=analytics&city=engels&scope=archive&offer_id=should-not-be-in-link',null)),
+    '?section=analytics&city=engels&scope=archive');
+  assert.equal(routeSearch(readDashboardRoute('?section=analytics&city=saratov&scope=archive',null)), '?section=analytics&city=saratov');
 });
 
 test('locality match uses town, not similarly named streets or the municipality', () => {

@@ -10,6 +10,7 @@ import { externalOfferUrl, localMarketDay, radarDayLabel, radarTimestampLabel, S
 import { matchedRadarEstimate, priceWarning } from '../utils/listingReview';
 import { ListingReview } from './ListingReview';
 import { ApartmentReport } from './ApartmentReport';
+import { EngelsPhotoCredit } from './EngelsPhotoCredit';
 
 export type { Estimate } from '../types';
 
@@ -205,6 +206,7 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
           </div>
           <div className="price-photo" aria-hidden="true" />
         </div>
+        {city === 'engels' && <p className="valuation-help engels-scene-credit"><EngelsPhotoCredit /></p>}
         {(price || priceEditor) && (
           <div className="comparison">
             {priceEditor}

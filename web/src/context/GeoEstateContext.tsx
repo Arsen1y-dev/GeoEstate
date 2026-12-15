@@ -1,10 +1,10 @@
 import React, { createContext, use, useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { ModelInfo, ValuationPrefill } from '../types';
-import { checkHealth, fetchModelInfo } from '../api';
+import { CityModelSummary, ModelInfo, ValuationPrefill } from '../types';
+import { checkHealth, fetchEngelsCapabilities, fetchModelInfo } from '../api';
 import { runWithViewTransition } from '../components/ViewTransition';
 
 import { cityId, readDashboardRoute, routeSearch, validFilters, type DashboardRoute, type FilterQuery, type NavigationDetails, type OfferTrail, type TabId } from '../utils/dashboardRoute';
-import { CITY_NAMES, cityMarketAvailable, cityForecastAvailable } from '../utils/cities.mjs';
+import { CITY_NAMES, cityForecastAvailable } from '../utils/cities.mjs';
 import { saveRadarBudget } from '../utils/valuationIntent';
 import { fetchEngelsArchive, type EngelsArchive } from '../utils/engelsArchive';
 export type { TabId } from '../utils/dashboardRoute';
@@ -55,7 +55,7 @@ export interface GeoEstateContextValue {
   };
   meta: {
     cityLabels: Record<string, string>;
-    modelInfo: ModelInfo | null;
+    modelInfo: Pick<ModelInfo, 'cities'> | null;
     capabilitiesResolved: boolean;
     engelsArchive?: EngelsArchive;
   };
@@ -128,8 +128,19 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isDarkMode, setIsDarkMode] = useState(initialDarkMode);
   const [isBackendHealthy, setIsBackendHealthy] = useState<boolean>(false);
   const [prefillData, setPrefillData] = useState<ValuationPrefill | null>(null);
-  const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
-  const [capabilitiesResolved, setCapabilitiesResolved] = useState(false);
+  const [generalInfo, setGeneralInfo] = useState<ModelInfo | null>(null);
+  const [engelsInfo, setEngelsInfo] = useState<CityModelSummary | null>();
+  const [generalResolved, setGeneralResolved] = useState(false);
+  const engelsSelected = selectedCity === 'engels';
+  const capabilitiesResolved = engelsSelected ? engelsInfo !== undefined : generalResolved;
+  const modelInfo = useMemo(() => {
+    if (engelsInfo === undefined) return generalInfo;
+    // A failed scoped request must not grant old capabilities from another response.
+    const cities = { ...generalInfo?.cities };
+    if (engelsInfo) cities.engels = engelsInfo;
+    else delete cities.engels;
+    return { cities };
+  }, [engelsInfo, generalInfo]);
   const [archiveResolved, setArchiveResolved] = useState(false);
   const [staticEngels, setStaticEngels] = useState<EngelsArchive>();
 
@@ -158,20 +169,20 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, []);
 
-  // Fetch live modelInfo (including per-city sample counts) on mount & when backend becomes healthy
+  // An Engels catalogue can exist without a forecast process. Its scoped
+  // metadata request does not depend on an unrelated city's trained model.
   useEffect(() => {
     let mounted = true;
-    fetchModelInfo()
-      .then((info) => {
-        if (mounted) { setModelInfo(info); setCapabilitiesResolved(true); }
-      })
-      .catch(() => {
-        if (mounted) { setModelInfo(null); setCapabilitiesResolved(true); }
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [isBackendHealthy]);
+    if (engelsSelected) {
+      void fetchEngelsCapabilities().then(info => { if (mounted) setEngelsInfo(info); })
+        .catch(() => { if (mounted) setEngelsInfo(null); });
+    } else {
+      void fetchModelInfo().then(info => { if (mounted) setGeneralInfo(info); })
+        .catch(() => { if (mounted) setGeneralInfo(null); })
+        .finally(() => { if (mounted) setGeneralResolved(true); });
+    }
+    return () => { mounted = false; };
+  }, [isBackendHealthy, engelsSelected]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -186,7 +197,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => { mounted = false; window.clearTimeout(timeout); controller.abort(); };
   }, []);
 
-  const engelsArchive = capabilitiesResolved && !cityMarketAvailable('engels', modelInfo) ? staticEngels : undefined;
+  // The published archive remains available when the live feed is enabled.
+  const engelsArchive = staticEngels;
   // Availability belongs to individual features, not to the city selector.
   const cityLabels = CITY_NAMES;
 

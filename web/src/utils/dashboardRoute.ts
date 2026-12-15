@@ -15,7 +15,7 @@ const allowed: Partial<Record<TabId, Record<string, readonly string[]>>> = {
   anomalies: { discount: ['10','15','20','25','30','40','50'], rooms: ['all','0','1','2','3','4'], sort: ['discount','profit','price','drop'], archive: ['1'], drop: ['1'] },
   map: { geography: ['districts'], layer: ['price','density','change','urban_quality','liquidity'], period: ['7','14','30','60'],
     scale: ['8','9'], status: ['all','active','closed'], min: ['1','3','5','10'], rooms: ['0','1','2','3','4','5','6','7','8','9','10'] },
-  analytics: { period: ['7','14','30','60','90'] },
+  analytics: { period: ['7','14','30','60','90'], scope: ['archive'] },
 };
 
 export function validFilters(tab: TabId, params: URLSearchParams | FilterQuery): FilterQuery {
@@ -55,7 +55,9 @@ export function readDashboardRoute(search: string, value: unknown): DashboardRou
     : tab === 'map' ? { map: readTrail(history?.map, city),
       mapIntent: typeof history?.mapIntent === 'string' && /^\d{1,20}$/.test(history.mapIntent) ? history.mapIntent : undefined }
     : tab === 'calculator' && history?.assessment ? { assessment: readTrail(history.assessment, city) } : {};
-  return { tab, city, filters: validFilters(tab, params), details };
+  const filters = validFilters(tab, params);
+  if (city !== 'engels') delete filters.scope;
+  return { tab, city, filters, details };
 }
 
 export function routeSearch(route: DashboardRoute) {

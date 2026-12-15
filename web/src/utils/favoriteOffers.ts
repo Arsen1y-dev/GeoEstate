@@ -8,7 +8,7 @@ import { restoreFavoriteOrder, type FavoritePosition } from './favoriteOrder';
 const STORAGE_KEY = 'geoestate-favorite-offers-v1';
 export type MarketOnlyOffer = MarketListingTarget & {
   market_only: true; city: 'engels'; source: string;
-  rooms: number; area_total: number; price_observed_at: string;
+  rooms: number | null; area_total: number; price_observed_at: string;
 };
 export type SavedListing = RadarOffer | MarketOnlyOffer;
 export type FavoriteOffer = { key: string; savedAt: number; offer: SavedListing; review?: FavoriteReviewAnchor };
@@ -17,18 +17,19 @@ function isSavedListing(offer: SavedListing, city: string) {
   if (!('market_only' in offer)) return isRadarOffer(offer, city);
   return offer.market_only === true && city === 'engels' && offer.city === city && typeof offer.address === 'string'
     && !!offer.address.trim() && addressMatchesMarket(city, offer.address) && /^\d{1,32}$/.test(offer.offer_id)
-    && !!externalOfferUrl(offer.url) && !!mapCoordinates(offer, city) && !!radarTimestampLabel(offer.price_observed_at, city) && Date.parse(offer.price_observed_at) <= Date.now()
+    && !!externalOfferUrl(offer.url) && (offer.latitude == null && offer.longitude == null || !!mapCoordinates(offer, city))
+    && !!radarTimestampLabel(offer.price_observed_at, city) && Date.parse(offer.price_observed_at) <= Date.now()
     && offer.is_closed === false && Number.isFinite(offer.actual_price) && offer.actual_price > 0
-    && Number.isInteger(offer.rooms) && offer.rooms >= 0 && offer.rooms <= 10
+    && (offer.rooms === null || Number.isInteger(offer.rooms) && offer.rooms >= 0 && offer.rooms <= 10)
     && Number.isFinite(offer.area_total) && offer.area_total >= 10 && offer.area_total <= 500;
 }
 
-export function marketFavorite(row: ListingSnapshot): MarketOnlyOffer | undefined {
-  if (row.city !== 'engels' || row.status !== 'observed' || !row.observed_at || row.price == null
-      || row.area_total == null || row.rooms == null || !Object.prototype.hasOwnProperty.call(SOURCE_NAMES, row.source)) return;
+export function marketFavorite(row: ListingSnapshot, includePoint = true): MarketOnlyOffer | undefined {
+  if (row?.city !== 'engels' || row.status !== 'observed' || !row.observed_at || row.price == null
+      || row.area_total == null || !Object.prototype.hasOwnProperty.call(SOURCE_NAMES, row.source)) return;
   const offer: MarketOnlyOffer = { market_only:true, city:'engels', source:row.source, offer_id:row.offer_id,
-    address:row.address, url:row.url, actual_price:row.price, is_closed:false, rooms:row.rooms, area_total:row.area_total,
-    latitude:row.latitude ?? undefined, longitude:row.longitude ?? undefined, price_observed_at:row.observed_at };
+    address:row.address, url:row.url, actual_price:row.price, is_closed:false, rooms:row.rooms ?? null, area_total:row.area_total,
+    latitude:includePoint ? row.latitude ?? undefined : undefined, longitude:includePoint ? row.longitude ?? undefined : undefined, price_observed_at:row.observed_at };
   return isSavedListing(offer,'engels') ? offer : undefined;
 }
 const empty: FavoriteOffer[] = [];

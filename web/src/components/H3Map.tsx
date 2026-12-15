@@ -39,6 +39,7 @@ interface H3MapProps {
   visible: boolean;
   marketLayerAvailable?: boolean;
   onOpenArchive?: () => void;
+  onOpenObservations?: () => void;
   initialPoint?: [number, number];
   initialListing?: MarketListingTarget;
   initialListingOrigin?: 'anomalies' | 'favorites';
@@ -53,7 +54,7 @@ interface H3MapProps {
 type LayerState = { data?: MarketMapResult; status: 'loading' | 'ready' | 'error' };
 type Pointer = { point: [number, number]; label: string; listing?: MarketListingTarget; landmark?: string; preserveControls?: boolean };
 
-export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOpenArchive, initialPoint, initialListing, initialListingOrigin, initialLabel, onEvaluateHexagon, onReturnToOffer, onEvaluateListing, onDismissTarget, targetUnavailable }: H3MapProps) {
+export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOpenArchive, onOpenObservations, initialPoint, initialListing, initialListingOrigin, initialLabel, onEvaluateHexagon, onReturnToOffer, onEvaluateListing, onDismissTarget, targetUnavailable }: H3MapProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapShell = useRef<HTMLElement>(null);
   const previousCity = useRef(selectedCity);
@@ -514,6 +515,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
         </header>
         <p className="market-muted">Слой рынка Энгельса пока недоступен.</p>
         <p className="market-muted">Координаты объявлений не подтверждены.</p>
+        {onOpenObservations && <button type="button" className="control-button mt-2" onClick={onOpenObservations}>Смотреть объявления</button>}
         {onOpenArchive && <button type="button" className="control-button mt-2" onClick={onOpenArchive}>Открыть архив цен</button>}
         {tileError && <div role="status" className="mt-2">
           <p>Не удалось загрузить карту улиц.</p>
@@ -532,7 +534,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const targetBeforeControls = districtMode && !!(selected || compare);
   const targetBanner = radarTarget && !controlsOpen && <div className="market-radar-target" data-testid="radar-map-target" data-offer-id={radarTarget.offer_id} data-source={radarTarget.source}>
         <MapPin size={16} aria-hidden="true" />
-        <div><p><strong>{initialListingOrigin === 'favorites' ? 'Сохранённое объявление' : 'Предложение из радара'}</strong></p><p>{radarTarget.address}</p><p className="market-muted">{formatRub(radarTarget.actual_price)} · {SOURCE_NAMES[radarTarget.source ?? ''] ?? 'Выгрузка'} · №{radarTarget.offer_id}</p>
+        <div><p><strong>{initialListingOrigin === 'favorites' ? 'Сохранённое объявление' : selectedCity === 'engels' ? 'Наблюдение из радара' : 'Предложение из радара'}</strong></p><p>{radarTarget.address}</p><p className="market-muted">{formatRub(radarTarget.actual_price)} · {SOURCE_NAMES[radarTarget.source ?? ''] ?? 'Выгрузка'} · №{radarTarget.offer_id}</p>
           <p className="market-muted">Фильтры карты не изменены.</p>
           {onEvaluateListing && <div><button type="button" className="link-action market-return-offer" onClick={onEvaluateListing}>Сравнить с оценкой</button></div>}
           {onReturnToOffer && <button type="button" className="link-action market-return-offer" onClick={onReturnToOffer}><ArrowLeft size={16} aria-hidden="true" /> Назад к объявлению</button>}
