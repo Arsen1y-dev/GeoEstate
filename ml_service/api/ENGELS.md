@@ -58,3 +58,9 @@ publishes an aggregate, dated sample distribution and daily price medians.
 Window stocks, lifecycle, withdrawals and repricing are not evaluated and are
 returned as null. The dated sample is about captured offer prices, not current
 inventory, availability, asking prices today or transactions.
+
+Explicit `market-analytics?city=engels&observation_scope=live` keeps city observations
+separate from archive. The legacy default prefers the archive when one exists.
+`live_market_supported` is independent of archive availability. The read-only
+`valuation-catalog/engels-observations` lists dated, verified non-share apartments
+at the last confirmed asking price, not guaranteed availability or undervaluation.

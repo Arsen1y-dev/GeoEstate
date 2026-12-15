@@ -325,6 +325,7 @@ class MarketOnlyModelInfoResponse(BaseModel):
     model_type: None = None
     forecast_supported: Literal[False] = False
     market_supported: bool = False
+    live_market_supported: bool = False
     map_supported: bool = False
     districts_supported: Literal[False] = False
     archival_market_supported: bool = False

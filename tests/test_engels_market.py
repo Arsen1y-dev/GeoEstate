@@ -117,6 +117,31 @@ class EngelsMarketContract(TestCase):
         self.assertEqual(self.request('model-info', city='saratov'), legacy.model_dump())
         self.assertNotIn('engels', legacy.cities)  # Never mutates the engine metadata.
 
+    def test_live_and_archive_are_separate_with_verified_observation_list(self):
+        tag = dict(locality='Энгельс', locality_evidence='gar_settlement')
+        self.write_rows('engels', self.data + [
+            listing(101, parsed_at=DAY, **tag, observation_scope='historical_only'),
+            listing(102, parsed_at=DAY, is_closed=True, **tag),
+            listing(103, parsed_at='2999-12-31T12:00:00Z', **tag),
+        ])
+        self.write_events([event(10, 25000000, checked_at='2024-06-19T10:00:00Z', is_closed='unknown')])
+        info = self.request('model-info')
+        for flag in ('live_market_supported', 'archival_market_supported', 'map_supported'):
+            self.assertTrue(info[flag])
+        result = self.request('valuation-catalog/engels-observations', limit=1)
+        found, = result['items']
+        self.assertEqual((result['total'], found['offer_id'], found['price']), (2, '10', 3_000_000))
+        alternate = self.request('valuation-catalog/engels-observations', limit=1, offset=1)
+        self.assertEqual(alternate['items'][0]['offer_id'], '13')
+        self.assertIsNone(alternate['items'][0]['latitude'])
+        self.request('valuation-catalog/engels-observations', 422, limit=51)
+        live = self.request('market-analytics', observation_scope='live')
+        self.assertEqual(live['observation_scope'], 'live')
+        self.assertEqual(self.request('market-analytics', observation_scope='historical_only')['observation_scope'],
+                         'historical_only')
+        with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):
+            self.request('valuation-catalog/engels-observations', 503)
+
     def test_predict_explain_shortlist_and_live_check_reject_before_engine(self):
         with patch.object(main, 'get_engine', side_effect=AssertionError('Do not call an engine')), \
                 patch.object(radar_readonly, '_data', side_effect=AssertionError('Do not read forecast exports')):

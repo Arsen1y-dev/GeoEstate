@@ -16,7 +16,7 @@ import uvicorn
 
 from ml_service.api.inference import ModelCityUnavailable, RealEstateInferenceEngine
 from ml_service.api.market_city import ENGELS, HISTORICAL_ONLY, engels_enabled, require_market_city, require_model_city
-from ml_service.api.valuation_catalog import _catalog, router as valuation_catalog_router
+from ml_service.api.valuation_catalog import engels_observed_rows, router as valuation_catalog_router
 from ml_service.api.market_map import Filters, map_layers, router as market_map_router
 from ml_service.api.market_districts import router as market_districts_router
 from ml_service.api.radar_readonly import OFFER_NUMBER, SOURCES, engels_offer_history, router as radar_readonly_router
@@ -238,8 +238,7 @@ def _engels_model_info():
     archive = None
     if engels_enabled():
         try:
-            rows = tuple(row for row in _catalog(ENGELS).by_id.values()
-                         if row.status == 'observed' and row.observed_at and row.price and row.area_total and not row.is_share)
+            rows = engels_observed_rows()
         except HTTPException as error:
             if error.status_code != 503:
                 raise
@@ -247,10 +246,11 @@ def _engels_model_info():
         archive = index.archive if index and index.archive.price_observations else None
     return MarketOnlyModelInfoResponse(
         market_supported=bool(rows or archive),
-        map_supported=not archive and any(row.latitude is not None and row.longitude is not None for row in rows),
+        live_market_supported=bool(rows),
+        map_supported=any(row.latitude is not None and row.longitude is not None for row in rows),
         archival_market_supported=archive is not None,
-        market_observation_scope=HISTORICAL_ONLY if archive else None,
-        availability_evaluated=False if archive else None,
+        market_observation_scope=HISTORICAL_ONLY if archive and not rows else None,
+        availability_evaluated=False if archive and not rows else None,
         archival_price_observations=archive.price_observations if archive else 0,
         archival_first_day=archive.first_day if archive else None,
         archival_last_day=archive.last_day if archive else None,

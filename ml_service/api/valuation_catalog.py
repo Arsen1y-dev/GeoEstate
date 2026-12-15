@@ -8,7 +8,7 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -57,6 +57,11 @@ class ListingSnapshot(BaseModel):
     floor: int | None = None
     house: HouseFields
     distance_km: float | None = None
+
+
+class EngelsObservationsResponse(BaseModel):
+    items: list[ListingSnapshot]
+    total: int
 
 
 class ComparablesResponse(BaseModel):
@@ -181,6 +186,7 @@ class Catalog:
         self._index_lock = Lock()
         strict = city == ENGELS
         boundary = engels_boundary() if strict else None
+        now = datetime.now(timezone.utc) if strict else None
         updates = {}
         for p in observations:
             if not p.is_file():
@@ -197,6 +203,8 @@ class Catalog:
                         continue
                     key = (str(row.get('source') or ''), str(row.get('offer_id') or ''))
                     stamp = _observation(row)
+                    if strict and (stamp is None or stamp > now or _status(row.get('is_closed')) == 'unknown'):
+                        continue
                     if key[1] and stamp:
                         observed = stamp.timestamp()
                         previous = updates.get(key)
@@ -223,6 +231,8 @@ class Catalog:
                 else:
                     y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
                 state, stamp, price = _status(row.get('is_closed')), _observation(row), _number(row.get('price'), 1, 1e11)
+                if strict and stamp and stamp > now:
+                    continue
                 time = stamp.timestamp() if stamp else -math.inf
                 update = updates.get(key) or (None if strict else updates.get(('', key[1])))
                 if update and update[0] > time:
@@ -339,6 +349,17 @@ def _catalog(city: City):
             return index
     except (OSError, UnicodeError, csv.Error) as exc:
         raise HTTPException(503, 'Не удалось прочитать локальную выгрузку.') from exc
+
+
+def engels_observed_rows():
+    return tuple(row for row in _catalog(ENGELS).by_id.values()
+                 if row.status == 'observed' and row.observed_at and row.price and row.area_total and not row.is_share)
+
+
+@router.get('/engels-observations', response_model=EngelsObservationsResponse)
+def engels_observations(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    rows = sorted(engels_observed_rows(), key=lambda row: (-_timestamp(row.observed_at), row.source, row.offer_id))
+    return EngelsObservationsResponse(total=len(rows), items=[row.as_response(ENGELS) for row in rows[offset:offset+limit]])
 
 
 @router.get('/building', response_model=HouseFields, response_model_exclude_none=True)

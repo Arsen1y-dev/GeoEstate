@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from threading import Lock
+from typing import Literal
 
 import h3
 from fastapi import APIRouter, HTTPException, Query
@@ -479,16 +480,22 @@ def _load(city):
 
 
 @router.get('')
-def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
+def market_analytics(city: City, period: int = Query(30, ge=7, le=90),
+                     observation_scope: Literal['live', 'historical_only'] | None = None):
     # Preserve the three-city comparison and its period exactly; Engels gets
     # only its own dated observations, never a Saratov window or surrogate.
     indexes = {key: _load(key) for key in ((ENGELS,) if city == ENGELS else LEGACY_CITIES)}
     if not any(indexes.values()):
         raise HTTPException(503, 'Локальные выгрузки недоступны.')
     if city == ENGELS:
-        archive = indexes[ENGELS].archive
-        if archive.price_observations:
-            return archive.aggregate(period)  # Keep archive and lifecycle metrics in separate outputs.
+        index = indexes[ENGELS]
+        archive = index.archive
+        if observation_scope != 'live' and archive.price_observations:
+            return archive.aggregate(period)
+        if observation_scope == 'historical_only':
+            raise HTTPException(503, 'Архив наблюдений Энгельса недоступен.')
+        if observation_scope == 'live' and not index.last_day:
+            raise HTTPException(503, 'Подтверждённых наблюдений Энгельса пока нет.')
     end = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
     start = end - timedelta(days=period-1) if end else None
     cities, details = [], None
@@ -503,4 +510,7 @@ def market_analytics(city: City, period: int = Query(30, ge=7, le=90)):
                            'observed_days': 0, 'unique_offers': 0, 'price_observations': 0, 'median_ppm2': None,
                            'latest_offer_count': 0, 'appeared': None, 'withdrawn': None, 'paired_count': 0,
                            'decreased_count': 0, 'decrease_pct': None, 'median_decrease_pct': None, 'series': []})
-    return {'start': start, 'end': end, 'period': period, 'cities': cities, 'selected': details}
+    payload = {'start': start, 'end': end, 'period': period, 'cities': cities, 'selected': details}
+    if city == ENGELS and observation_scope == 'live':
+        payload['observation_scope'] = 'live'
+    return payload
