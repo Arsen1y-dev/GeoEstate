@@ -188,6 +188,7 @@ class Catalog:
         boundary = engels_boundary() if strict else None
         now = datetime.now(timezone.utc) if strict else None
         updates = {}
+        unknown_checks = {}
         for p in observations:
             if not p.is_file():
                 continue
@@ -203,8 +204,13 @@ class Catalog:
                         continue
                     key = (str(row.get('source') or ''), str(row.get('offer_id') or ''))
                     stamp = _observation(row)
-                    if strict and (stamp is None or stamp > now or _status(row.get('is_closed')) == 'unknown'):
-                        continue
+                    if strict:
+                        if not key[1] or stamp is None or stamp > now:
+                            continue
+                        if _status(row.get('is_closed')) == 'unknown':
+                            observed = stamp.timestamp()
+                            unknown_checks[key] = max(observed, unknown_checks.get(key, -math.inf))
+                            continue
                     if key[1] and stamp:
                         observed = stamp.timestamp()
                         previous = updates.get(key)
@@ -240,6 +246,8 @@ class Catalog:
                     price = update[2] or price
                     if update[3] != 'unknown':
                         state = update[3]
+                if strict and state == 'observed' and unknown_checks.get(key, -math.inf) >= time and key in unknown_checks:
+                    state = 'unknown'  # Keep last confirmed price/time, but do not list an unconfirmed offer.
                 old = self.by_id.get(key)
                 if old is not None and time < _timestamp(old.observed_at):
                     continue

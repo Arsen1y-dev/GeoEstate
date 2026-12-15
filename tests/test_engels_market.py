@@ -124,7 +124,6 @@ class EngelsMarketContract(TestCase):
             listing(102, parsed_at=DAY, is_closed=True, **tag),
             listing(103, parsed_at='2999-12-31T12:00:00Z', **tag),
         ])
-        self.write_events([event(10, 25000000, checked_at='2024-06-19T10:00:00Z', is_closed='unknown')])
         info = self.request('model-info')
         for flag in ('live_market_supported', 'archival_market_supported', 'map_supported'):
             self.assertTrue(info[flag])
@@ -136,6 +135,12 @@ class EngelsMarketContract(TestCase):
         self.assertIsNone(alternate['items'][0]['latitude'])
         self.request('valuation-catalog/engels-observations', 422, limit=51)
         live = self.request('market-analytics', observation_scope='live')
+        self.write_events([event(10, 25000000, checked_at='2024-06-19T10:00:00Z', is_closed='unknown')])
+        uncertain = self.request('valuation-catalog/listing', url=self.data[0]['url'])
+        self.assertEqual((uncertain['status'], uncertain['price']), ('unknown', 3_000_000))
+        self.assertEqual(uncertain['observed_at'], found['observed_at'])
+        newest, = self.request('valuation-catalog/engels-observations')['items']
+        self.assertEqual(newest['offer_id'], '13')
         self.assertEqual(live['observation_scope'], 'live')
         self.assertEqual((live['end'], live['cities'][0]['unique_offers']), ('2024-06-08', 3))
         self.assertEqual(self.request('market-analytics', observation_scope='historical_only')['observation_scope'],
