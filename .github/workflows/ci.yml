@@ -74,6 +74,8 @@ jobs:
         run: python -m unittest -v tests.test_listing_llm_quality
       - name: Federal address registry matching fixtures
         run: python -m unittest discover -s pipeline/engels_archive -p 'test_*.py' -v
+      - name: Engels authorized-feed intake, rechecks and export (offline)
+        run: python -m unittest -v pipeline.engels_live.test_intake
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
