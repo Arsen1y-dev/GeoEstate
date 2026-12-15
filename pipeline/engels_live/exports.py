@@ -160,4 +160,3 @@ def export(root, output: Path, index_path, index_sha, now=None):
     _atomic_json(output / "READY.json", {"schema": 1, **result, "members": [_fingerprint(p, output) for p in members]})
     _sync_dir(output.parent)
     return result
-

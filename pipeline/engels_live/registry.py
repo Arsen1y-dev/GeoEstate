@@ -166,4 +166,3 @@ def load_index(path: Path, expected_sha256: str, today: date) -> Registry:
     if not result.current_on(today):
         raise ValueError("stale_or_future_index")
     return result
-

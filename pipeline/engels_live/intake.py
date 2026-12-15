@@ -282,4 +282,3 @@ def status(root):
                 "receipts": db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0],
                 "last_observed_at": db.execute("SELECT MAX(stamped) FROM observations").fetchone()[0],
                 "observation_counts": counts}
-
