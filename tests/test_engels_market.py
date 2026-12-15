@@ -148,6 +148,21 @@ class EngelsMarketContract(TestCase):
         with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):
             self.request('valuation-catalog/engels-observations', 503)
 
+    def test_withdrawal_and_updated_price_survive_unknown_and_future_events(self):
+        self.write_rows('engels', self.data)
+        self.write_events([
+            event(10, 2_900_000, checked_at='2024-06-09T10:00:00Z'),
+            event(10, None, checked_at='2024-06-10T10:00:00Z', is_closed=True),
+            event(10, None, checked_at='2024-06-11T10:00:00Z', is_closed='unknown'),
+            event(10, 12_000_000, checked_at='2999-06-18T10:00:00Z'),
+        ])
+        snapshot = self.request('valuation-catalog/listing', url=self.data[0]['url'])
+        self.assertEqual((snapshot['status'], snapshot['price']), ('withdrawn', 2_900_000))
+        favorite, = self.request('offer-radar/observations', offers='yandex:10')['items']
+        self.assertEqual((favorite['status'], favorite['latest_price']), ('withdrawn', 2_900_000))
+        report = self.request('price-history/10')
+        self.assertNotIn('2999', json.dumps(report))
+
     def test_predict_explain_shortlist_and_live_check_reject_before_engine(self):
         with patch.object(main, 'get_engine', side_effect=AssertionError('Do not call an engine')), \
                 patch.object(radar_readonly, '_data', side_effect=AssertionError('Do not read forecast exports')):

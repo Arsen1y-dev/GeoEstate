@@ -316,6 +316,7 @@ def _saved_catalog(city, keys, *, include_history=False):
             if token in cache:
                 return cache[token]
             selected = set(keys)
+            now = datetime.now(timezone.utc).timestamp() if strict else None
             timelines, conflicts, checked, uncertain = defaultdict(dict), defaultdict(set), {}, {}
 
             def observe(key, stamp, price, state):
@@ -337,6 +338,8 @@ def _saved_catalog(city, keys, *, include_history=False):
                     captured = _date(row.get('parsed_at'))
                     collected = captured or _date(row.get('first_seen_at'))
                     last = _date(row.get('last_checked_at'))
+                    if strict and any(_timestamp(stamp) > now for stamp in (captured, collected, last)):
+                        continue
                     if collected and last and _timestamp(last) > _timestamp(collected):
                         checked[key] = _latest(checked.get(key), last)
                     # First seen is not an independently dated price/status observation.
@@ -348,6 +351,8 @@ def _saved_catalog(city, keys, *, include_history=False):
                         continue
                     stamp = _date(row.get('last_checked_at') or row.get('checked_at'))
                     state = _status(row.get('is_closed'))
+                    if strict and _timestamp(stamp) > now:
+                        continue
                     if stamp and state != 'unknown':
                         checked[key] = _latest(checked.get(key), stamp)
                     observe(key, stamp, _number(row.get('price'), 1, 1e11), state)
@@ -358,7 +363,9 @@ def _saved_catalog(city, keys, *, include_history=False):
                     continue
                 last_price_at, price = next(((stamp, price) for stamp, (price, state) in events if state == 'observed' and price is not None), (None, None))
                 state_at, (_, state) = events[0] if events else (None, (None, 'unknown'))
-                if state == 'unknown' or _timestamp(uncertain.get(key)) > _timestamp(state_at):
+                if state == 'unknown' or ((not strict or state != 'withdrawn') and key in uncertain
+                                          and (_timestamp(uncertain[key]) > _timestamp(state_at)
+                                               or strict and _timestamp(uncertain[key]) == _timestamp(state_at))):
                     state_at, state = None, 'unknown'
                 item = {'offer_id': key[1], 'source': key[0], 'latest_price': price, 'price_observed_at': last_price_at,
                         'last_recheck_at': checked.get(key), 'status': state, 'status_observed_at': state_at}

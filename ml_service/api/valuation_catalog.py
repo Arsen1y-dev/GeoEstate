@@ -189,6 +189,7 @@ class Catalog:
         now = datetime.now(timezone.utc) if strict else None
         updates = {}
         unknown_checks = {}
+        confirmed_prices = {}
         for p in observations:
             if not p.is_file():
                 continue
@@ -213,9 +214,13 @@ class Catalog:
                             continue
                     if key[1] and stamp:
                         observed = stamp.timestamp()
+                        status, price = _status(row.get('is_closed')), _number(row.get('price'), 1, 1e11)
+                        if strict and status == 'observed' and price is not None:
+                            if key not in confirmed_prices or observed > confirmed_prices[key][0]:
+                                confirmed_prices[key] = (observed, price)
                         previous = updates.get(key)
                         if previous is None or observed > previous[0]:
-                            updates[key] = (observed, stamp, _number(row.get('price'), 1, 1e11), _status(row.get('is_closed')))
+                            updates[key] = (observed, stamp, price, status)
         with path.open(encoding='utf-8-sig', newline='') as file:
             reader = csv.reader(file)
             fields = COLUMN_NAMES | LOCALITY_FIELDS | {'source', 'offer_id'} if strict else COLUMN_NAMES
@@ -240,6 +245,9 @@ class Catalog:
                 if strict and stamp and stamp > now:
                     continue
                 time = stamp.timestamp() if stamp else -math.inf
+                confirmed_price = confirmed_prices.get(key)
+                if strict and confirmed_price and confirmed_price[0] >= time:
+                    price = confirmed_price[1]
                 update = updates.get(key) or (None if strict else updates.get(('', key[1])))
                 if update and update[0] > time:
                     time, stamp = update[0], update[1]
