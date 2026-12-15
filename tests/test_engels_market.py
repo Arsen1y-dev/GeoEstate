@@ -137,6 +137,7 @@ class EngelsMarketContract(TestCase):
         self.request('valuation-catalog/engels-observations', 422, limit=51)
         live = self.request('market-analytics', observation_scope='live')
         self.assertEqual(live['observation_scope'], 'live')
+        self.assertEqual((live['end'], live['cities'][0]['unique_offers']), ('2024-06-08', 3))
         self.assertEqual(self.request('market-analytics', observation_scope='historical_only')['observation_scope'],
                          'historical_only')
         with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):

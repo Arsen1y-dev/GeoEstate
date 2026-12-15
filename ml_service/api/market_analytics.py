@@ -159,6 +159,9 @@ class MarketAnalytics:
                 continue
             cell = h3.latlng_to_cell(y, x, 8) if y is not None and x is not None else None
             capture, first, last = [_canonical(row.get(field)) for field in ('parsed_at','first_seen_at','last_checked_at')]
+            closed_at = _canonical(row.get('closed_at'))
+            if strict and any(stamp and stamp > self.archive.now for stamp in (capture, first, last, closed_at)):
+                continue
             current = self.offers.get(key)
             if current is None:
                 current = self.offers[key] = Offer(area, cell, capture)
@@ -170,7 +173,7 @@ class MarketAnalytics:
             observed = max((d for d in (capture, last) if d), default=None)
             if state == 'withdrawn':
                 # A publication or capture date is not a recorded withdrawal date.
-                closed_at = _canonical(row.get('closed_at')) or last
+                closed_at = closed_at or last
                 if closed_at:
                     current.observe(closed_at, None, state)
             elif observed:
@@ -190,6 +193,8 @@ class MarketAnalytics:
         state = _status(row.get('is_closed'))
         if state == 'withdrawn':
             stamp = stamp or _canonical(row.get('closed_at'))
+        if self.city == ENGELS and stamp and stamp > self.archive.now:
+            return
         price = _number(row.get('price'), 1, 1e11) if state == 'observed' else None
         current = self.offers[key]
         if copied is not None and key not in copied:
