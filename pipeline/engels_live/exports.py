@@ -8,11 +8,10 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-from stat import S_IMODE
 from tempfile import NamedTemporaryFile
 
 from .intake import CITY, HEAD, NO_PINS, ZONE, connect, guard_store, row_to_event
-from .registry import address_key, load_index
+from .registry import address_key, load_index, private_output_parent
 
 CHECK_LIMIT = 50
 OPEN_RECHECK = timedelta(hours=24)
@@ -35,14 +34,10 @@ def _finish(stream):
 
 
 
-def _private_target(output: Path, basename: str) -> Path:
-    parent = output.parent
-    if (not output.is_absolute() or output.name != basename or output.resolve() != output
-            or any(p.name in {"raw", "processed", "monitoring"} for p in output.parents)
-            or not parent.is_dir() or parent.stat().st_uid != os.getuid()
-            or S_IMODE(parent.stat().st_mode) & 0o077):
-        raise ValueError("target_requires_a_new_file_in_a_dedicated_private_location")
-    return parent
+def _private_target(output: Path, basename: str) -> None:
+    if output.name != basename:
+        raise ValueError("wrong_private_output_name")
+    private_output_parent(output)
 
 
 def _sync_dir(path):

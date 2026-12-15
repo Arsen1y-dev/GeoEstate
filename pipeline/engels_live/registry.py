@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from stat import S_IMODE
 from types import MappingProxyType
 from typing import Mapping
 from unicodedata import normalize
@@ -96,6 +97,18 @@ def address_label(key: KEY) -> str:
     kind, label, main, suffix, extra = key
     extension = f" {suffix} {extra}" if suffix else ""
     return f"Энгельс, {kind}. {label}, {main}{extension}"
+
+
+
+def private_output_parent(output: Path) -> Path:
+    """Accept only canonical outputs in a dedicated caller-owned private parent."""
+    parent = output.parent
+    if (not output.is_absolute() or output.resolve() != output
+            or any(p.name in {"raw", "processed", "monitoring"} for p in output.parents)
+            or not parent.is_dir() or parent.stat().st_uid != os.getuid()
+            or S_IMODE(parent.stat().st_mode) & 0o077):
+        raise ValueError("target_requires_a_new_file_in_a_dedicated_private_location")
+    return parent
 
 
 def read_checked(path: Path, limit: int, expected_sha256: str) -> bytes:

@@ -11,7 +11,7 @@ import re
 from xml.etree import ElementTree as ET
 
 from .registry import (GUID, MAX_BYTES, MAX_HOUSES, NUMBER, PUBLISHER, SHA256, SOURCES,
-                       STREET, address_key, address_label, norm)
+                       STREET, address_key, address_label, norm, private_output_parent)
 
 SUBUNITS = {"мкр", "микрорайон", "кв-л", "квартал"}
 ADDITIONS = {"корпус", "строение"}
@@ -151,6 +151,7 @@ def fingerprints(files):
 
 
 def build(source_root: Path, proof_path: Path, output: Path):
+    private_output_parent(output)
     proof = json.loads(proof_path.read_text(encoding="utf-8"))
     snapshot = date.fromisoformat(proof["snapshot"])
     if proof.get("publisher") != PUBLISHER or proof.get("region") != "64":
@@ -170,7 +171,7 @@ def build(source_root: Path, proof_path: Path, output: Path):
     raw = (json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
     if len(raw) > MAX_BYTES:
         raise ValueError("index_too_large")
-    with os.fdopen(os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+    with os.fdopen(os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "wb") as stream:
         stream.write(raw)
         stream.flush()
         os.fsync(stream.fileno())

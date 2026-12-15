@@ -300,3 +300,32 @@ class IntakeTest(unittest.TestCase):
         for member in marker["members"]:
             path = good / member["path"]
             self.assertEqual((member["bytes"],member["sha256"]),(path.stat().st_size,digest(path)))
+
+    def test_index_output_private_and_outside_all_production_subtrees(self):
+        for name in ("raw", "processed", "monitoring"):
+            mixed = self.root / name / "standalone"
+            mixed.mkdir(mode=0o700, parents=True)
+            target = mixed / "new-registry-index.json"
+            with self.assertRaisesRegex(ValueError, "dedicated_private"):
+                build(self.root, self.proof, target)
+            self.assertFalse(target.exists())
+        public = self.root / "owner-but-shared"
+        public.mkdir(mode=0o700)
+        public.chmod(0o755)
+        target = public / "new-registry-index.json"
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "pipeline.engels_live.build_index", "--source-root", str(self.root),
+             "--proof", str(self.proof), "--out", str(target)], cwd=ROOT, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("dedicated_private", result.stderr)
+        self.assertFalse(target.exists())
+        private = self.root / "approved-registry-directory"
+        private.mkdir(mode=0o700)
+        target = private / "operator-index-v20261210.json"
+        rebuilt = build(self.root, self.proof, target)
+        self.assertEqual(rebuilt["sha256"], self.index_sha)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileExistsError):
+            build(self.root, self.proof, target)
+        self.assertEqual(digest(target), self.index_sha)
