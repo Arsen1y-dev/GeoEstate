@@ -17,7 +17,7 @@ DAY = '2024-06-07T20:30:00Z'  # 8 June in Engels (+04), still 7 June Moscow (+03
 EARLIER = '2024-06-07T19:00:00Z'  # 7 June locally.
 COLUMNS = ('city', 'source', 'offer_id', 'address', 'url', 'price', 'area_total', 'rooms', 'latitude', 'longitude',
            'is_closed', 'parsed_at', 'building_year', 'floors_total', 'locality', 'locality_evidence', 'coordinate_evidence',
-           'observation_scope', 'last_checked_at')
+           'observation_scope', 'last_checked_at', 'is_share')
 
 
 def listing(number, city='engels', **values):
@@ -151,6 +151,36 @@ class EngelsMarketContract(TestCase):
                          'historical_only')
         with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):
             self.request('valuation-catalog/engels-observations', 503)
+
+    def test_engels_observation_address_exact_verified_house_and_no_point(self):
+        gar = dict(locality='Энгельс', locality_evidence='gar_settlement')
+        point = dict(coordinate_evidence='gar_address_point')
+        self.write_rows('engels', [
+            listing(101, parsed_at=DAY, **gar, **point, address='Энгельс, Берёзовая улица, 10'),
+            listing(102, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 10 корпус 2'),
+            listing(103, parsed_at=EARLIER, **gar, address='Энгельс, Берёзовая улица, 10'),
+            listing(104, parsed_at=DAY, address='Энгельс, Берёзовая улица, 10', locality='Энгельс',
+                    locality_evidence='marketplace_structured_settlement'),
+            listing(105, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 10, кв. 4'),
+            listing(106, parsed_at=DAY, **gar, address='Саратов, Берёзовая улица, 10'),
+            listing(107, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 100'),
+            listing(108, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 10', observation_scope='historical_only'),
+            listing(109, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 10', is_closed=True),
+            listing(110, parsed_at=DAY, **gar, address='Энгельс, Берёзовая улица, 10', is_share=True),
+        ])
+        self.use(patch.object(valuation_catalog, 'time', return_value=valuation_catalog._timestamp(DAY) + 23*3600))
+        result = self.request('valuation-catalog/engels-observations', address='ул. Березовая, д. 10')
+        self.assertEqual(result['total'], 1)
+        self.assertEqual([(r['city'], r['offer_id'], r['latitude'], r['longitude']) for r in result['items']],
+                         [('engels', '101', None, None)])
+        self.assertEqual(self.request('valuation-catalog/engels-observations',
+            address='Энгельс, Березовая улица, 10, к. 2')['items'][0]['offer_id'], '102')
+        self.assertEqual(self.request('valuation-catalog/engels-observations', address='ул Берёзовая, 107'),
+                         {'items': [], 'total': 0})
+        self.request('valuation-catalog/engels-observations', 422, address='Саратов, Березовая ул., 10')
+        self.request('valuation-catalog/engels-observations', 422, address='Берёзовая')
+        with patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS':'0'}):
+            self.request('valuation-catalog/engels-observations', 503, address='ул. Березовая, 10')
 
     def test_withdrawal_and_updated_price_survive_unknown_and_future_events(self):
         self.write_rows('engels', self.data)

@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from pipeline.engels_live.registry import KEY as EngelsHouseKey, address_key as engels_address_key
+
 from .market_city import (City, ENGELS, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature, engels_boundary,
                           engels_row, matching_event, require_market_city)
 Status = Literal['observed', 'withdrawn', 'unknown']
@@ -161,6 +163,7 @@ class Record:
     floors: int | None
     house_type: str | None
     is_share: bool
+    engels_house: EngelsHouseKey | None = None
 
     def as_response(self, city: City, distance=None):
         return ListingSnapshot(city=city, offer_id=self.offer_id, source=self.source, address=self.address,
@@ -236,11 +239,14 @@ class Catalog:
                 address = str(row.get('address') or '').strip()
                 if not address:
                     continue
+                engels_house = None
                 if strict:
                     admitted, point = engels_row(row, boundary)
                     if not admitted or key != (row.get('source'), row.get('offer_id')):
                         continue
                     y, x = point or (None, None)
+                    if row.get('locality_evidence') == 'gar_settlement':
+                        engels_house = engels_address_key(address, row.get('locality'))
                 else:
                     y, x = _number(row.get('latitude'), 45, 65), _number(row.get('longitude'), 25, 55)
                 state, stamp, price = _status(row.get('is_closed')), _observation(row), _number(row.get('price'), 1, 1e11)
@@ -265,7 +271,7 @@ class Catalog:
                     _number(row.get('rooms'), 0, 10, True), _number(row.get('area_total'), 10, 500),
                     _number(row.get('floor'), 1, 100, True), _number(row.get('building_year'), 1850, 2030, True),
                     _number(row.get('floors_total'), 1, 100, True), HOUSE_TYPES.get(str(row.get('building_type') or '').lower()),
-                    str(row.get('is_share') or '').lower() in YES)
+                    str(row.get('is_share') or '').lower() in YES, engels_house)
 
     @property
     def by_address(self):
@@ -375,11 +381,21 @@ def engels_observed_rows():
 
 
 @router.get('/engels-observations', response_model=EngelsObservationsResponse)
-def engels_observations(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+def engels_observations(limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0),
+    address: str | None = Query(None, min_length=3, max_length=240)):
+    house = engels_address_key(address, 'Энгельс') if address is not None else None
+    if address is not None and house is None:
+        raise HTTPException(422, 'Укажите улицу и номер дома в Энгельсе, например «Лесная улица, 12».')
     cutoff = time() - ENGELS_CONFIRMATION_TTL_SECONDS
-    rows = sorted((row for row in engels_observed_rows() if _timestamp(row.observed_at) >= cutoff),
+    rows = sorted((row for row in engels_observed_rows() if _timestamp(row.observed_at) >= cutoff
+                   and (house is None or row.engels_house == house)),
                   key=lambda row: (-_timestamp(row.observed_at), row.source, row.offer_id))
-    return EngelsObservationsResponse(total=len(rows), items=[row.as_response(ENGELS) for row in rows[offset:offset+limit]])
+    items = [row.as_response(ENGELS) for row in rows[offset:offset+limit]]
+    if house is not None:
+        # The exact match is address evidence, not map evidence. This search
+        # does not return a point or use the municipality to guess an address.
+        items = [row.model_copy(update={'latitude': None, 'longitude': None}) for row in items]
+    return EngelsObservationsResponse(total=len(rows), items=items)
 
 
 @router.get('/building', response_model=HouseFields, response_model_exclude_none=True)

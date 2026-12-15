@@ -49,7 +49,9 @@ async function fixture(page, capability, calls, configuration={}) {
     if(path.endsWith('/valuation-catalog/engels-observations')) {
       assert.equal(city,null);
       const offset=Number(url.searchParams.get('offset')), limit=Number(url.searchParams.get('limit'));
-      const rows=configuration.observations || [first,second];
+      const address=url.searchParams.get('address');
+      if (address && /^Саратов/.test(address)) return route.fulfill({status:422,json:{detail:'Укажите улицу и номер дома в Энгельсе.'}});
+      const rows=address ? (address === 'Тестовая улица, 9' ? [first] : []) : configuration.observations || [first,second];
       return route.fulfill({json:{total:rows.length,items:rows.slice(offset,offset+limit)}});
     }
     if(path.endsWith('/market-map/layers')) return route.fulfill({json:{type:'FeatureCollection',city:configuration.foreignLayer?'saratov':city,
@@ -198,6 +200,38 @@ async function checkBaseMap(page) {
       await heading(page,'Архив цен · Энгельс').waitFor();
       noWrites(calls); assert.deepEqual(errors,[]);
     } finally { await mixed.page.context().close(); }
+    const houseFilter=await setup(browser,{width:320,height:568},allowed);
+    try {
+      const {page,calls,errors}=houseFilter;
+      await page.goto(new URL('?section=radar&city=engels',base).href);
+      const cards = page.getByTestId('engels-observation');
+      const field = page.getByRole('searchbox',{name:'Улица и номер дома'});
+      await cards.first().waitFor();
+      assert.equal(await cards.count(),2);
+      const uri = page.url();
+      await field.fill('Тестовая улица, 9');
+      assert(!calls.some(q=>q.params.has('address')));
+      await page.getByRole('button',{name:'Найти',exact:true}).click();
+      await cards.first().getByText(a,{exact:true}).waitFor();
+      assert.equal(await cards.count(),1);
+      assert.equal(await cards.first().getByRole('button',{name:'На карте'}).count(),0);
+      assert.equal(page.url(),uri);
+      assert(calls.some(q=>q.path.endsWith('/engels-observations')&&q.params.get('address')==='Тестовая улица, 9'));
+      await field.fill('Тестовая улица, 99');
+      await field.press('Enter');
+      await page.getByRole('status').filter({hasText:'За последние 24 часа по этому адресу нет подтверждённых объявлений.'}).waitFor();
+      assert.equal(await cards.count(),0);
+      await field.fill('Саратов, Тестовая улица, 9');
+      await field.press('Enter');
+      await page.getByRole('alert').filter({hasText:'Введите улицу и номер дома в Энгельсе'}).waitFor();
+      await page.getByRole('button',{name:'Сбросить',exact:true}).click();
+      await cards.last().getByText(b,{exact:true}).waitFor();
+      assert.equal(await field.inputValue(),'');
+      assert.equal(await cards.count(),2);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+      noWrites(calls); assert.deepEqual(errors,[]);
+      console.log(`PASS ${engine}: private exact house query, no pins in filtered list, empty and invalid states, reset`);
+    } finally { await houseFilter.page.context().close(); }
     const noRecent = await setup(browser,{width:390,height:844},{...allowed,map_supported:false},{observations:[]});
     try {
       const {page,calls,errors}=noRecent;

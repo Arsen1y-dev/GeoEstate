@@ -180,9 +180,10 @@ export function fetchListingSnapshot(city: string, url: string, signal?: AbortSi
   return getCatalog<import('./types').ListingSnapshot>('listing', new URLSearchParams({ city, url }), signal);
 }
 
-export function fetchEngelsObservations(limit: number, offset: number, signal: AbortSignal) {
-  return getCatalog<{ items: import('./types').ListingSnapshot[]; total: number }>('engels-observations',
-    new URLSearchParams({ limit: String(limit), offset: String(offset) }), signal);
+export function fetchEngelsObservations(limit: number, offset: number, signal: AbortSignal, address?: string) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (address) params.set('address', address);
+  return getCatalog<{ items: import('./types').ListingSnapshot[]; total: number }>('engels-observations', params, signal);
 }
 
 export function fetchNearby(input: ApartmentInput, listing?: import('./types').ListingReference, signal?: AbortSignal) {
