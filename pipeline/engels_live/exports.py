@@ -71,6 +71,16 @@ def _fingerprint(path, root):
                 "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
 
+def due_candidates(db, limit, now):
+    return db.execute("""
+        SELECT l.offer_id, l.url, o.kind, o.stamped FROM offers l JOIN observations o ON
+        o.offer_id=l.offer_id AND o.stamped=(SELECT MAX(i.stamped) FROM observations i WHERE i.offer_id=l.offer_id)
+        WHERE (o.kind='unknown' AND o.stamped<=?) OR (o.kind='withdrawn' AND o.stamped<=?)
+        OR (o.kind IN ('captured','verified') AND o.stamped<=?) ORDER BY o.stamped, o.offer_id LIMIT ?""",
+        (*( (now-value).astimezone(timezone.utc).isoformat(timespec="microseconds")
+            for value in (UNKNOWN_RECHECK, CLOSED_RECHECK, OPEN_RECHECK)), limit))
+
+
 def due(root, output, limit, now=None):
     """Emit a bounded local work list to be used by a separately authorized feed."""
     _private_target(output, "engels-due.json")
@@ -80,14 +90,7 @@ def due(root, output, limit, now=None):
     ordered = []
     with closing(connect(guard_store(root), read_only=True)) as db:
         source = db.execute("SELECT source FROM policy WHERE id=1").fetchone()[0]
-        rows = db.execute("""
-            SELECT l.offer_id, l.url, o.kind, o.stamped FROM offers l JOIN observations o ON
-            o.offer_id=l.offer_id AND o.stamped=(SELECT MAX(i.stamped) FROM observations i WHERE i.offer_id=l.offer_id)
-            WHERE (o.kind='unknown' AND o.stamped<=?) OR (o.kind='withdrawn' AND o.stamped<=?)
-            OR (o.kind IN ('captured','verified') AND o.stamped<=?) ORDER BY o.stamped, o.offer_id LIMIT ?""",
-            (*( (now-value).astimezone(timezone.utc).isoformat(timespec="microseconds")
-                for value in (UNKNOWN_RECHECK, CLOSED_RECHECK, OPEN_RECHECK)), limit))
-        for row in rows:
+        for row in due_candidates(db, limit, now):
             ordered.append({"city": CITY, "source": source, "offer_id": row["offer_id"], "url": row["url"],
                             "last_observed_at": row["stamped"], "last_observation": row["kind"]})
     _atomic_json(output, {"schema": 1, "city": CITY, "purpose": "private_read_only_recheck_request", "candidates": ordered})
