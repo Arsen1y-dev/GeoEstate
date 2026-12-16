@@ -104,3 +104,41 @@ class EngelsScopeTest(TestCase):
         self.assertTrue(all('/saratov/' in url for url in generate_saratov_segments()))
         self.assertEqual([slug for slug, _ in SATELLITES_CONFIG['saratov']['satellites']],
                          ['pugachyov', 'rtishtchevo', 'volsk', 'marks', 'balakovo'])
+
+
+class EngelsQueueTest(TestCase):
+    def test_conflicting_batch_excludes_same_id_from_both_paths(self):
+        from parser.actuality_cycle import run_actuality_cycle
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "saratov"
+            folder.mkdir()
+            def card(i, city):
+                return json.dumps(dict(city="saratov", address=city + ", улица Энгельса, 1",
+                    offer_id=str(i), source="yandex", price=4000000,
+                    url=f"https://realty.yandex.ru/offer/{i}/")) + "\n"
+            base = folder / "details.jsonl"
+            base.write_text(card(1,"Саратов")+card(2,"Саратов")+card(3,"Энгельс"))
+            def check(expected):
+                for source in ("yandex", None):
+                    seen = []
+                    def fetch(row):
+                        seen.append(row["offer_id"])
+                        return {"status":"active","price":4000000}
+                    run_actuality_cycle(cities=["saratov"],raw_root=root,
+                        only_source=source,fetcher=fetch,dry_run=True)
+                    self.assertCountEqual(seen, expected)
+            check(["1","2"])
+            batch = root / "batches/new/saratov/details.jsonl"
+            batch.parent.mkdir(parents=True)
+            batch.write_text(card(2,"Энгельс"))
+            check(["1"])
+            with batch.open("a") as out:
+                out.write(card(1,"Энгельс"))
+            check([])
+
+    def test_settlements_are_not_engels(self):
+        for village in ("Прибрежное", "Приволжский", "Генеральское"):
+            with self.subTest(village=village):
+                self.assertIsNone(confirmed_address_city(f"Энгельс, {village}, Центральная, 1"))
+                self.assertIsNone(confirmed_address_city(village, source_locality="Энгельс"))

@@ -28,6 +28,8 @@ from parser.actuality_checker import (
     _safe_float,
 )
 from parser.config import CITIES_CONFIG
+from functools import lru_cache
+from parser.city_scope import conflicts_with_saratov
 from parser.monitoring_index import Card, yandex_candidates
 from parser.schema import RealEstateOffer, parse_iso_datetime, utc_now_iso
 
@@ -64,6 +66,25 @@ def _json_records(path: Path) -> Iterator[dict[str, Any]]:
                 continue
             if isinstance(row, dict):
                 yield row
+
+
+@lru_cache(maxsize=4096)
+def _engels_conflicts(path: Path, version: tuple) -> frozenset:
+    # Preserve conflicts even if canonical records win over archived duplicates.
+    return frozenset(
+        (str(row.get("source") or "yandex").strip().lower(), str(row["offer_id"]).strip())
+        for row in _json_records(path)
+        if row.get("offer_id") and conflicts_with_saratov(row.get("address"), row.get("url"))
+    )
+
+
+def _saratov_exclusions(root: Path) -> set:
+    excluded = set()
+    for path in [root / "saratov/details.jsonl", *(root / "batches").glob("*/saratov/details.jsonl")]:
+        if path.is_file():
+            stat = path.stat()
+            excluded.update(_engels_conflicts(path.resolve(), (stat.st_ino, stat.st_ctime_ns, stat.st_size)))
+    return excluded
 
 
 def _read_extra_city_records(root: Path, city: str) -> Iterator[dict[str, Any]]:
@@ -191,7 +212,13 @@ def run_actuality_cycle(
                         candidates[key]["last_checked_at"] = fresh_ts.isoformat()
                         extra_timestamps[key] = fresh_ts
             by_source: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+            excluded = _saratov_exclusions(root) if city == "saratov" else set()
             for key, rec in candidates.items():
+                if city == "saratov" and (
+                    (str(rec.get("source") or "yandex").strip().lower(), str(rec.get("offer_id")).strip()) in excluded
+                    or conflicts_with_saratov(rec.get("address"), rec.get("url"))
+                ):
+                    continue
                 if not include_closed and _safe_bool(rec.get("is_closed")):
                     continue
                 source = str(rec.get("source") or "yandex").strip().lower()

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 _CITY = {'москва': 'moscow', 'санкт-петербург': 'spb', 'саратов': 'saratov', 'энгельс': 'engels'}
 # Known nearby settlements are distinct even if a broker also writes the nearest city.
-_OTHER = {'приволжский', 'новопушкинское', 'генеральское', 'маркс', 'балаково', 'вольск', 'балашов'}
+_OTHER = {'приволжский', 'прибрежное', 'новопушкинское', 'генеральское', 'маркс', 'балаково', 'вольск', 'балашов'}
 _CITY_PREFIX = re.compile(r'^(?:город\s+|г\s*\.\s*|г\s+)')
 _SETTLEMENT_PREFIX = re.compile(
     r'^(?:поселок\s+|рабочий поселок\s+|пос\s*\.\s*|село\s+|с\s*\.\s*|деревня\s+|р\s*\.\s*п\s*\.\s*)'
