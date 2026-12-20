@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && esbuild scripts/engels-map.js --bundle --minify --loader:.png=dataurl --outfile=dist/assets/engels-map.js",
     "preview": "vite preview"
   },
   "dependencies": {
