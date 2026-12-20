@@ -428,7 +428,8 @@ async function checkBaseMap(page) {
         assert(calls.some(q=>q.city==='engels'&&q.path.endsWith('/market-analytics')&&q.params.get('observation_scope')==='live'));
         await page.getByRole('button',{name:'Архив цен',exact:true}).click(); await heading(page,'Архив цен · Энгельс').waitFor();
         assert.equal(new URL(page.url()).searchParams.get('scope'),'archive');
-        assert(await heading(page,'Наблюдения за 2–8 декабря 2026 г.').isVisible());
+        await page.getByText(/283 архивных объявл/).waitFor();
+        assert.equal(await page.locator('#engels-december-title').count(),0);
         await page.reload(); await heading(page,'Архив цен · Энгельс').waitFor();
         await page.getByRole('button',{name:'Новые наблюдения',exact:true}).click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
         assert.equal(await heading(page,'Наблюдения за 2–8 декабря 2026 г.').count(),0);
