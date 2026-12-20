@@ -280,20 +280,18 @@ async function checkBaseMap(page) {
         const table=page.getByRole('table',{name:'Цены из архива по комнатности'});
         await table.waitFor();
         assert.equal(await table.getByRole('row').count(),6);
-        assert.match(await table.getByRole('row').filter({hasText:'Студии'}).innerText(),/34\s+130\s?400/);
-        assert.match(await table.getByRole('row').filter({hasText:'2 комнаты'}).innerText(),/401\s+102\s?200/);
+        assert.match(await table.getByRole('row').filter({hasText:'Студии'}).innerText(),/39\s+129\s?500/);
+        assert.match(await table.getByRole('row').filter({hasText:'2 комнаты'}).innerText(),/454\s+101\s?700/);
         assert(await noForecast(page).evaluate(el=>el.getBoundingClientRect().height>10));
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
-        const snapshot=page.getByRole('region',{name:'Наблюдения за 2–8 декабря 2026 г.'});
-        await snapshot.waitFor();
-        const text=await snapshot.innerText();
-        assert.match(text,/101\s?300 ₽\/м²/);
-        assert.match(text,/132 наблюдения за 6 дней/);
-        await page.getByText(/1\s?178 архивных объявл/).waitFor();
+        // The current archive already includes December. Never add the old standalone sample twice.
+        await page.getByText(/283 архивных объявл/).waitFor();
+        assert.equal(await page.locator('#engels-december-title').count(),0);
         await page.getByLabel('Период наблюдения').selectOption('7');
         await page.waitForFunction(()=>new URL(location.href).searchParams.get('period')==='7');
-        assert.equal(await snapshot.innerText(),text);
+        await page.getByText(/29 архивных объявл/).waitFor();
+        assert.equal(await page.locator('#engels-december-title').count(),0);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         assert(!calls.filter(notMetadata).some(q=>q.city || q.path.includes('/locations/')));
         noWrites(calls); assert.deepEqual(errors,[]);
