@@ -149,7 +149,7 @@ async function checkBaseMap(page) {
       await empty.page.goto(new URL('?section=assessment&city=engels',base).href);
       await noForecast(empty.page).waitFor();
       assert.equal(await empty.page.locator('#calc-location').count(),0);
-      assert(await empty.page.getByRole('button',{name:'Найти объявление'}).isVisible());
+      await empty.page.getByRole('button',{name:'Найти объявление'}).waitFor({state:'visible'});
       await empty.page.getByRole('button',{name:'Смотреть объявления',exact:true}).click();
       await heading(empty.page,'Последние наблюдения').waitFor();
       await nav(empty.page,'Карта').click();
