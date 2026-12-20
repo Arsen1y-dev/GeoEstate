@@ -352,6 +352,13 @@ def _run_once(
             # One invalid feed must never stop or slow down the other cities.
             event["engels"] = {"city": "engels", "status": "failed", "error_type": type(exc).__name__}
             logger.error("Engels feed failed: %s", type(exc).__name__)
+        if (feed / "routing.sha256").is_file():
+            try:
+                from pipeline.engels_live.routing import route
+                event["engels"].update(route(feed, RAW, start))
+            except Exception as exc:
+                event["engels"]["routing_error"] = type(exc).__name__
+                logger.error("Engels routing failed: %s", type(exc).__name__)
         if isolated:
             event["finished_at"] = datetime.now(timezone.utc).isoformat()
             event["kind"] = "engels_feed"

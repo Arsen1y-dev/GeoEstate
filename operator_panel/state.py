@@ -162,7 +162,8 @@ def _feed(events, now):
         if not isinstance(mode, str) or mode not in modes:
             mode = "unknown"
         city.update(last_cycle_at=iso(at), mode="stale" if now - at > CYCLE_LATE else mode,
-                    feed=fields(row, "pending_before", "success", "checked", "offers", "due"))
+                    feed=fields(row, "pending_before", "success", "checked", "offers", "due",
+                                "routed", "routed_gar", "outside_archive", "added_events"))
         break
     return city
 

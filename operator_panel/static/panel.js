@@ -56,7 +56,10 @@ function reportCity(city) {
         step(1,'Карточки из поставок',num(feed.offers),['Без исторического архива']),
         step(2,'Принято за цикл',num(feed.success),['Новые карточки']),
         step(3,'Результаты перепроверки',num(feed.checked),
-          [isNum(feed.due)?'В заявке: '+num(feed.due):'По данным поставщика'])));
+          [isNum(feed.due)?'В заявке: '+num(feed.due):'По данным поставщика']),
+        isNum(feed.routed)?step(4,'Разбор сохранённых карточек',num(feed.routed),
+          ['Совпадений ГАР: '+num(feed.routed_gar),'Вне архива: '+num(feed.outside_archive),
+           'Новых записей: '+num(feed.added_events)]):null));
   }
   const bal = node('div',{className:'balance'},
     node('strong',{className:'queue-number'},num(queue.pending_before)),
