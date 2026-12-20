@@ -142,3 +142,52 @@ class EngelsQueueTest(TestCase):
             with self.subTest(village=village):
                 self.assertIsNone(confirmed_address_city(f"Энгельс, {village}, Центральная, 1"))
                 self.assertIsNone(confirmed_address_city(village, source_locality="Энгельс"))
+
+    def test_feed_capture_due_and_recheck_excluded_from_all_saratov_queues(self):
+        from pipeline.engels_live import test_intake
+        from pipeline.engels_live.monitor import tick
+        from parser.actuality_cycle import run_actuality_cycle
+        from parser.collection_cycle import _prepare_city
+        f = test_intake.IntakeTest()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        feed = f.root / "engels-feed"
+        feed.mkdir(mode=0o700)
+        self.assertEqual(tick(feed)["status"], "awaiting_approved_feed")
+        f.policy.rename(feed / "policy.json")
+        f.index.rename(feed / "approved-index.json")
+        test_intake.dump(feed / "pins.json", {"policy_sha256": f.policy_sha, "index_sha256": f.index_sha})
+        def deliver(row):
+            package, sha = f.bundle([row])
+            package.rename(feed / "inbox" / f"20261216000000-{sha}.ready")
+            return tick(feed, f.now)
+
+        row = f.row("934")
+        self.assertEqual(deliver(row)["success"], 1)
+        due = feed / "engels-due.json"
+        self.assertEqual(json.loads(due.read_text())["candidates"][0]["offer_id"], "934")
+        changed = f.row("934", "verified", hours=2, price_rub=4_010_000)
+        self.assertEqual(deliver(changed)["checked"], 1)
+        self.assertEqual(json.loads(due.read_text())["candidates"], [])
+        self.assertEqual(deliver(changed)["checked"], 0)
+        self.assertEqual(tick(feed)["offers"], 1)
+        raw = f.root / "raw"
+        sar = raw / "saratov"
+        sar.mkdir(parents=True)
+        (raw / "engels").mkdir()
+        (raw / "engels/exclusions.jsonl").write_text('{"source":"yandex","offer_id":"936"}\n')
+        rows = [dict(offer_id=i, source="yandex", url=f"https://realty.yandex.ru/offer/{i}/",
+                     address="Саратов", city="saratov", price=4_190_000) for i in ("934","935","936")]
+        (sar / "yandex_links.txt").write_text("".join(r["url"] + "\n" for r in rows))
+        selected = f.root / "selected"
+        self.assertEqual(_prepare_city(raw, selected, "saratov", 6), 1)
+        self.assertEqual((selected / "yandex_links.txt").read_text().strip(), rows[1]["url"])
+        (sar / "details.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
+        for source in ("yandex", None):
+            seen = []
+            def fetch(card):
+                seen.append(card["offer_id"])
+                return {"status": "active", "price": 4_190_000}
+            run_actuality_cycle(cities=["saratov"], raw_root=raw, only_source=source,
+                                fetcher=fetch, dry_run=True)
+            self.assertEqual(seen, ["935"])

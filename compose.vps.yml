@@ -58,6 +58,7 @@ services:
     volumes:
       - ./deploy/monitoring-browser.sh:/opt/geoestate/monitoring-browser.sh:ro
       - ./parser:/opt/geoestate/parser:ro
+      - ./pipeline:/opt/geoestate/pipeline:ro
       - ./data:/opt/geoestate/data
     group_add: ["2000"]
     shm_size: "1gb"

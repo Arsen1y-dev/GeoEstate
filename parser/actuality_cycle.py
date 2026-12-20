@@ -13,6 +13,7 @@ import os
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,6 @@ from parser.actuality_checker import (
     _safe_float,
 )
 from parser.config import CITIES_CONFIG
-from functools import lru_cache
 from parser.city_scope import conflicts_with_saratov
 from parser.monitoring_index import Card, yandex_candidates
 from parser.schema import RealEstateOffer, parse_iso_datetime, utc_now_iso
@@ -79,7 +79,8 @@ def _engels_conflicts(path: Path, version: tuple) -> frozenset:
 
 
 def _saratov_exclusions(root: Path) -> set:
-    excluded = set()
+    from parser.city_scope import engels_keys
+    excluded = engels_keys(root)
     for path in [root / "saratov/details.jsonl", *(root / "batches").glob("*/saratov/details.jsonl")]:
         if path.is_file():
             stat = path.stat()

@@ -342,6 +342,21 @@ def _run_once(
     start = datetime.now(timezone.utc)
     run_id = start.strftime("%Y%m%dT%H%M%SZ")
     event: dict = {"run": run_id, "started_at": start.isoformat()}
+    isolated = getattr(args, "city", None) == "engels"
+    feed = RAW.parent / "engels-feed"
+    if isolated or (args.continuous and feed.is_dir() and not args.actuality_only and not args.collect_only):
+        try:
+            from pipeline.engels_live.monitor import tick
+            event["engels"] = tick(feed, start)
+        except Exception as exc:
+            # One invalid feed must never stop or slow down the other cities.
+            event["engels"] = {"city": "engels", "status": "failed", "error_type": type(exc).__name__}
+            logger.error("Engels feed failed: %s", type(exc).__name__)
+        if isolated:
+            event["finished_at"] = datetime.now(timezone.utc).isoformat()
+            event["kind"] = "engels_feed"
+            _append(event)
+            return event["engels"]["status"] == "failed", bool(event["engels"].get("success"))
     link_attempts: dict[str, float] = {}
     blocked = _recent_blocks(start, link_attempts)
     browser_cleanup_failed = False
@@ -412,6 +427,7 @@ def _run_once(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sections = parser.add_mutually_exclusive_group()
+    sections.add_argument("--city", choices=["engels"], help="Run the isolated, offline Engels feed")
     parser.add_argument("--continuous", action="store_true")
     parser.add_argument("--pause-seconds", type=int, default=120)
     sections.add_argument("--collect-only", action="store_true")

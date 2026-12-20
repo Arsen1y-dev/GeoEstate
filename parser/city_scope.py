@@ -4,6 +4,9 @@ The collector's configured `offer.city`, broad region name, and listing URL alon
 are not positive proof that a listing belongs to Engels.
 """
 
+import json
+from contextlib import closing
+from pathlib import Path
 import re
 import unicodedata
 from urllib.parse import urlsplit
@@ -74,3 +77,20 @@ def can_collect_engels(source, url, address, *, source_locality=None, inside_ver
     return bool(inside_verified_boundary is True and source == 'yandex' and loc
                 and loc.netloc == 'realty.yandex.ru' and _YANDEX_OFFER.fullmatch(loc.path)
                 and confirmed_address_city(address, source_locality=source_locality) == 'engels')
+
+
+def engels_keys(raw: Path) -> set[tuple[str, str]]:
+    """Also exclude conflicts known only from the merged archive or approved feed."""
+    keys = set()
+    archive = raw / "engels" / "exclusions.jsonl"
+    if archive.is_file():
+        with archive.open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                keys.add((str(row["source"]).strip().lower(), str(row["offer_id"]).strip()))
+    state = raw.parent / "engels-feed" / "engels-intake"
+    if (state / "engels-intake.sqlite3").is_file():
+        from pipeline.engels_live.intake import connect, guard_store
+        with closing(connect(guard_store(state), read_only=True)) as db:
+            keys.update(("yandex", row["offer_id"]) for row in db.execute("SELECT offer_id FROM offers"))
+    return keys

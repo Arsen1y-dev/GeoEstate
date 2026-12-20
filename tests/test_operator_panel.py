@@ -40,7 +40,8 @@ class ProjectionTests(unittest.TestCase):
                               "confirmed_active":5,"confirmed_removed":2,"unknown":1}]),
             cycle(1, kind="link_discovery", discovery=[{"city":"moscow","status":"ok","new":9,"duplicates":12}]),
         )
-        moscow, spb, saratov = payload["cities"]
+        moscow, spb, saratov, engels = payload["cities"]
+        self.assertEqual(engels["mode"], "unknown")
         self.assertEqual(payload["source"]["last_cycle_at"],"2026-12-14T16:56:00+00:00")
         self.assertEqual(moscow["queue"],{"pending_before":50,"measured_at":"2026-12-14T16:52:00+00:00","status":"ready"})
         link, details, check = [moscow["pipeline"][step] for step in ("links","details","actuality")]
@@ -53,15 +54,25 @@ class ProjectionTests(unittest.TestCase):
         latest = cycle(4, collection=[{"city":"moscow","source":"yandex","status":"empty_queue","pending_before":0},
                                      {"city":"spb","source":"yandex","status":"stopped","pending_before":17}])
         payload = self.snapshot(before, latest)
-        self.assertEqual([row["mode"] for row in payload["cities"]], ["empty_queue","paused","stale"])
+        self.assertEqual([row["mode"] for row in payload["cities"]], ["empty_queue","paused","stale","unknown"])
         block = cycle(2, kind="link_discovery", discovery=[{"city":"moscow","status":"blocked","new":0}], blocked_sources=["yandex"])
         blocked = self.snapshot(before, latest, block)
         self.assertTrue(blocked["source"]["source_blocked"])
         self.assertIsNone(blocked["cities"][0]["pipeline"]["links"]["new"])
-        self.assertEqual([row["mode"] for row in blocked["cities"]], ["blocked"]*3)
+        self.assertEqual([row["mode"] for row in blocked["cities"]], ["blocked"]*3+["unknown"])
         self.inputs.access_marker.write_text((NOW-timedelta(seconds=30)).isoformat())
         self.assertFalse(self.snapshot(before,latest,block)["source"]["source_blocked"])
         self.assertTrue(cycle(4)["finished_at"] < cycle(2)["finished_at"])
+
+    def test_engels_is_separate_from_browser_and_only_exports_aggregates(self):
+        row = dict(city="engels", status="awaiting_approved_feed", pending_before=0, policy=SECRET)
+        result = self.snapshot(cycle(1, engels=row, blocked_sources=["yandex"]))
+        feed = result["cities"][-1]
+        self.assertEqual((feed["id"], feed["mode"], feed["feed"]["pending_before"]),
+                         ("engels", "awaiting_approved_feed", 0))
+        self.assertNotIn(SECRET, json.dumps(result))
+        self.assertIsNone(result["source"]["last_cycle_at"])
+        self.assertEqual(self.snapshot(cycle(31, engels=row))["cities"][-1]["mode"], "stale")
 
     def test_bad_times_or_counters_do_not_suggest_success_or_fake_zero(self):
         future_start = {**cycle(10, collection=[{"city":"spb","source":"yandex","pending_before":0}]),

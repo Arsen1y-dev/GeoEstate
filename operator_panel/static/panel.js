@@ -1,7 +1,9 @@
 'use strict';
 
-const NAMES = {moscow:'Москва', spb:'Санкт-Петербург', saratov:'Саратов'};
-const CITY_STATES = {current:'Цикл свежий', empty_queue:'Очередь пуста', stale:'Цикл просрочен',
+const NAMES = {moscow:'Москва', spb:'Санкт-Петербург', saratov:'Саратов', engels:'Энгельс'};
+const CITY_STATES = {awaiting_approved_feed:'Нет разрешённого канала', waiting_for_delivery:'Ожидание пакета',
+  already_staged:'Повтор пакета', staged_private:'Пакет принят', no_eligible_observations:'Нет новых наблюдений',
+  current:'Цикл свежий', empty_queue:'Очередь пуста', stale:'Цикл просрочен',
   paused:'Пауза', blocked:'Доступ ограничен', failed:'Ошибка цикла', unknown:'Нет замера'};
 const STEP_STATES = {blocked:'Доступ ограничен', deferred_source_blocked:'Отложено из-за блока', temporary_error:'Временная ошибка',
   failed:'Ошибка', inconsistent:'Числа не согласованы', unavailable:'Выдача не открылась', stopped:'Остановлено', empty_queue:'Очередь пуста',
@@ -42,6 +44,20 @@ function reportCity(city) {
   const mood = CITY_STATES[city.mode] ? city.mode : 'unknown';
   const badge = node('span',{className:'state'}, CITY_STATES[mood]);
   badge.dataset.state = mood;
+  if (city.id==='engels') {
+    const feed = city.feed || {};
+    return node('article',{className:'city',id:'city-engels'},
+      node('header',{className:'city-title'},node('h2',{},NAMES.engels),badge),
+      node('div',{className:'balance'},
+        node('strong',{className:'queue-number'},num(feed.pending_before)),
+        node('span',{className:'balance-label'},'пакетов до импорта'),
+        node('p',{className:'city-foot'},'Цикл импорта: ',dateTag(city.last_cycle_at))),
+      node('ol',{className:'steps'},
+        step(1,'Карточки из поставок',num(feed.offers),['Без исторического архива']),
+        step(2,'Принято за цикл',num(feed.success),['Новые карточки']),
+        step(3,'Результаты перепроверки',num(feed.checked),
+          [isNum(feed.due)?'В заявке: '+num(feed.due):'По данным поставщика'])));
+  }
   const bal = node('div',{className:'balance'},
     node('strong',{className:'queue-number'},num(queue.pending_before)),
     node('span',{className:'balance-label'}, isNum(queue.pending_before)?'в очереди до сбора':'остаток не измерен'),
@@ -96,7 +112,7 @@ function renderSystem(system) {
 }
 let reading = false, rendered = false;
 function snapshot(value) {
-  if (!value || value.schema!==1 || !Array.isArray(value.cities) || value.cities.length!==3 ||
+  if (!value || value.schema!==1 || !Array.isArray(value.cities) || value.cities.length!==Object.keys(NAMES).length ||
       !value.system || !value.source || !Number.isFinite(Date.parse(value.generated_at)) ||
       [...new Set(value.cities.map(c=>c.id))].sort().join(',')!==Object.keys(NAMES).sort().join(',')) throw Error('schema');
   const cityNodes=value.cities.map(reportCity);

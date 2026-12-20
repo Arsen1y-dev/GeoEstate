@@ -1,11 +1,12 @@
 """Private staging only. Input directories must be preselected Engels snapshots.
 No active inventory, coordinates or GAR approvals are derived from this store.
 """
+
 import argparse
 import json
 import sqlite3
-from pathlib import Path
 from contextlib import closing
+from pathlib import Path
 
 
 def stage(db: Path, folder: Path, origin: str):
@@ -31,13 +32,26 @@ def stage(db: Path, folder: Path, origin: str):
                     if not source or not oid or row.get("city") != "engels":
                         raise ValueError("Expected an identified Engels record")
                     row.update(source=source, offer_id=oid)
-                    payload = json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False)
-                    conn.execute("""INSERT INTO archive_events VALUES(?,?,?,?,?,?)
+                    payload = json.dumps(
+                        row, sort_keys=True, ensure_ascii=False, allow_nan=False
+                    )
+                    conn.execute(
+                        """INSERT INTO archive_events VALUES(?,?,?,?,?,?)
                         ON CONFLICT(source,offer_id,kind,payload) DO UPDATE SET
                         from_local=max(from_local,excluded.from_local),
                         from_server=max(from_server,excluded.from_server)""",
-                        (source, oid, kind, payload, origin == "local", origin == "server"))
-        return dict(conn.execute("SELECT kind,count(*) FROM archive_events GROUP BY kind"))
+                        (
+                            source,
+                            oid,
+                            kind,
+                            payload,
+                            origin == "local",
+                            origin == "server",
+                        ),
+                    )
+        return dict(
+            conn.execute("SELECT kind,count(*) FROM archive_events GROUP BY kind")
+        )
 
 
 if __name__ == "__main__":

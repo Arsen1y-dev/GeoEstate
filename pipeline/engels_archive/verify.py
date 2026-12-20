@@ -233,6 +233,23 @@ def report(rows, invalid, counts, hits, ambiguous_ids, catalog):
     return {'counts': dict(counts), 'verified_by_source': dict(sources)}
 
 
+def load_types(additional_types, house_types, snapshot):
+    def type_dictionary(path):
+        versions = defaultdict(list)
+        for row in records(path, 'HOUSETYPE'):
+            normalized = {**row, 'ISACTIVE': {'true':'1', 'false':'0'}.get(row.get('ISACTIVE'), row.get('ISACTIVE'))}
+            if active(normalized,snapshot,actual=False):
+                versions[row['ID']].append(norm(row['NAME']))
+        return {key:vals[0] for key,vals in versions.items() if len(vals)==1}
+
+    add_types = {k:v for k,v in type_dictionary(additional_types).items()
+                 if v in {'корпус','строение'}}
+    house_types = {k for k,v in type_dictionary(house_types).items() if v == 'дом'}
+    if not house_types or set(add_types.values()) != {'корпус','строение'}:
+        raise ValueError('Unexpected official house type dictionaries')
+    return add_types, house_types
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('objects','hierarchy','houses','candidates','catalog','additional-types','house-types'):
@@ -243,19 +260,7 @@ def main():
     a = p.parse_args()
     rows, invalid, counts = read_candidates(a.candidates,a.first,a.last)
     keys = {observations[0][0] for id_, observations in rows.items() if id_ not in invalid}
-    def type_dictionary(path):
-        versions = defaultdict(list)
-        for row in records(path, 'HOUSETYPE'):
-            normalized = {**row, 'ISACTIVE': {'true':'1', 'false':'0'}.get(row.get('ISACTIVE'), row.get('ISACTIVE'))}
-            if active(normalized,a.snapshot,actual=False):
-                versions[row['ID']].append(norm(row['NAME']))
-        return {key:vals[0] for key,vals in versions.items() if len(vals)==1}
-
-    add_types = {k:v for k,v in type_dictionary(a.additional_types).items()
-                 if v in {'корпус','строение'}}
-    house_types = {k for k,v in type_dictionary(a.house_types).items() if v == 'дом'}
-    if not house_types or set(add_types.values()) != {'корпус','строение'}:
-        raise ValueError('Unexpected official house type dictionaries')
+    add_types, house_types = load_types(a.additional_types, a.house_types, a.snapshot)
     hits, ambiguous = registry_index(a.objects,a.hierarchy,a.houses,a.snapshot,keys,add_types,house_types)
     print(json.dumps(report(rows,invalid,counts,hits,ambiguous,a.catalog),
                      ensure_ascii=False, sort_keys=True))
