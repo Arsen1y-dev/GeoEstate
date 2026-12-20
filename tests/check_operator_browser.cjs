@@ -30,6 +30,7 @@ const engine = process.env.BROWSER_ENGINE || 'chromium';
         await page.getByRole('heading',{name:'Москва',exact:true}).waitFor();
         await page.getByRole('heading',{name:'Санкт-Петербург',exact:true}).waitFor();
         await page.getByRole('heading',{name:'Саратов',exact:true}).waitFor();
+        await page.getByRole('heading',{name:'Энгельс',exact:true}).waitFor();
         assert.equal(await page.getByRole('button').count(),1);
         assert.match(await page.locator('#fixture').innerText(),/Тестовая сводка/);
         assert.match(await page.locator('#city-moscow').innerText(),/Вне региона: 1/);

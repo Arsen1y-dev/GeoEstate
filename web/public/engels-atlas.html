@@ -1,0 +1,17 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Энгельс · Архивная карта GeoEstate</title>
+<link rel="stylesheet" href="/assets/engels-map.css">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142f38;background:#f3f6f7;font:16px/1.45 system-ui}main{display:grid;grid-template-columns:360px 1fr;height:100dvh}aside{padding:24px;overflow:auto;background:white}h1{font-size:27px;margin:20px 0 0}h2{font-size:18px}a{color:#096450}p,small{font-size:14px;color:#516370}input,select,button{display:block;width:100%;padding:10px;font:inherit;border:1px solid #c6d6d7;border-radius:9px;background:white;color:inherit;margin:5px 0 12px}button{cursor:pointer;background:#075e55;color:white}#map{background:#e2ebed;min-height:380px}#summary{border-top:1px solid #dde7e6;margin-top:16px}#summary strong{font-size:24px}#key{display:block;height:8px;background:linear-gradient(90deg,#abe4cb,#168f88,#123969);border-radius:8px}
+@media(max-width:750px){main{display:flex;flex-direction:column;height:auto}aside{padding:16px}#map{height:60vh;order:1}h1{margin-top:8px}}
+</style>
+<main><aside><a href="/?section=assessment&city=engels">← GeoEstate · Энгельс</a><h1>Архив цен на карте</h1>
+<p id="period">Загружаем архив…</p>
+<form><label>Адрес дома<input type="search" list="addresses" placeholder="Начните вводить улицу" required></label><datalist id="addresses"></datalist><button>Найти дом</button></form>
+<p id="result" role="status"></p>
+<label>Размер ячеек H3<select><option value="7">Крупные</option><option value="8" selected>Средние</option><option value="9">Мелкие</option></select></label>
+<div id="key"></div><small id="range"></small>
+<div id="summary" aria-live="polite"></div>
+<p>Показаны ячейки с 10 и более объявлениями минимум в трёх домах. Расстояния по прямой. Индекс доступности от 0 до 100 растёт с близостью шести видов инфраструктуры.</p>
+<details id="medians"><summary id="rooms"></summary></details><small>Адреса по ГАР ФНС. Геоданные © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Границы ячеек не являются границами районов.</small>
+</aside><div id="map" aria-label="Архивная карта Энгельса"></div></main><script src="/assets/engels-map.js"></script></html>

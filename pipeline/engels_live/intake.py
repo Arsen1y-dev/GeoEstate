@@ -169,6 +169,8 @@ def _observe(db, record, source, registry, now):
     if (not isinstance(record, dict) or record.get("city") != CITY
             or record.get("source") != source):
         raise Refuse("wrong_record_city_or_source")
+    if record.get("observation_scope") not in (None, "live"):
+        raise Refuse("historical_or_unsupported_observation_scope")
     if record.get("status") not in tuple(EVIDENCE):
         raise Refuse("unsupported_observation")
     kind = record["status"]

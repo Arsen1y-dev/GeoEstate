@@ -10,7 +10,10 @@ import os
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
-from verify import parse_address, url_identity
+if __package__:
+    from .verify import parse_address, url_identity
+else:
+    from verify import parse_address, url_identity
 from parser.schema import describes_fractional_sale, describes_room_sale
 
 FIELDS = ('city','locality','locality_evidence','source','offer_id','url','address',

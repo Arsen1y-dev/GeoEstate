@@ -214,3 +214,12 @@
 .engels-observations .favorite-actions { gap: .45rem .7rem; }
 .engels-observations .favorite-main-info { overflow-wrap: anywhere; }
 .engels-observations .engels-observations-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; margin-top: .9rem; }
+
+.engels-observations-search { display: grid; gap: .35rem; }
+.engels-observations-search label { font-size: .875rem; font-weight: 590; }
+.engels-observations-search > div { display: flex; flex-wrap: wrap; gap: .45rem; align-items: stretch; }
+.engels-observations-search input {
+  flex: 1 0 min(100%, 16rem); max-width: 24rem; min-width: 0;
+  min-height: 2.75rem; padding: .45rem .7rem; background: var(--field); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius-control);
+}

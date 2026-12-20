@@ -149,6 +149,24 @@ def _blank(id):
                                                 "actuality": _actuality({}, None)}}
 
 
+def _feed(events, now):
+    # A missing approved data delivery is independent of browser availability.
+    city = _blank("engels")
+    modes = {"failed", "waiting_for_delivery", "awaiting_approved_feed", "staged_private",
+             "already_staged", "no_eligible_observations"}
+    for at, event in reversed(events):
+        row = event.get("engels")
+        if not isinstance(row, dict) or row.get("city") != "engels":
+            continue
+        mode = row.get("status")
+        if not isinstance(mode, str) or mode not in modes:
+            mode = "unknown"
+        city.update(last_cycle_at=iso(at), mode="stale" if now - at > CYCLE_LATE else mode,
+                    feed=fields(row, "pending_before", "success", "checked", "offers", "due"))
+        break
+    return city
+
+
 def _pipeline(events, now, access):
     cities = {city: _blank(city) for city in CITY_IDS}
     last_cycle = last_block = global_pause = global_failure = None
@@ -244,7 +262,7 @@ def _pipeline(events, now, access):
         else:
             mode = "current"
         city["mode"] = mode
-    return source, list(cities.values())
+    return source, [*cities.values(), _feed(events, now)]
 
 
 def _disk(path):

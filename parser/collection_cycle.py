@@ -48,6 +48,9 @@ def wait_for_yandex_captcha(driver, should_stop: Callable[[], bool] | None = Non
 
 def _saved_keys(raw_dir: Path, city: str) -> set[str]:
     keys: set[str] = set()
+    if city == "saratov":
+        from parser.city_scope import engels_keys
+        keys.update(f"{src}:{oid}" for src, oid in engels_keys(raw_dir))
     directories = [raw_dir / city, *(raw_dir / "batches").glob(f"*/{city}")]
     for indexed in city_files(raw_dir, city, directories).values():
         keys.update(indexed.seen)

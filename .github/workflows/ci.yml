@@ -75,7 +75,12 @@ jobs:
       - name: Federal address registry matching fixtures
         run: python -m unittest discover -s pipeline/engels_archive -p 'test_*.py' -v
       - name: Engels authorized-feed intake, rechecks and export (offline)
-        run: python -m unittest -v pipeline.engels_live.test_intake
+        run: >-
+          python -m unittest -v
+          pipeline.engels_live.test_intake
+          pipeline.engels_live.test_cycle
+          pipeline.engels_live.test_yandex_pilot
+          pipeline.engels_live.test_release_check
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
