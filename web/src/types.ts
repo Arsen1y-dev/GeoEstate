@@ -70,6 +70,13 @@ export interface RadarEstimate {
   offerId: string;
   predictedPrice: number;
   askingPrice: number;
+  forecastBasis?: 'versioned' | 'historical_unverified';
+  modelVersion?: string;
+  calculationId?: string;
+  historicalPrice?: number;
+  calculatedAt?: string;
+  forecastRange?: PredictionResult["confidence_interval"];
+  comparableCount?: number;
 }
 
 export interface Estimate {
@@ -374,7 +381,13 @@ export type VersionedRadarForecast = {state:'stale'|'missing'|'ineligible'} | {
 export type VersionedRadarSummary = {scope:'saved_forecast_shortlist'; basis:'legacy_saved_forecast'; market_complete:false;
   state:'available'|'stale'|'unavailable'; source_snapshot_matches:boolean; captured_at?:string;
   batch_source_count?:number; batch_recalculated?:number; shortlist_count?:number; matched_count?:number; stale_count?:number; missing_count?:number; ineligible_count?:number;};
-export interface RadarOffer extends AnomalyItem, AvailabilityFields {
+export interface RadarOffer extends Omit<AnomalyItem, 'rooms'>, AvailabilityFields {
+  rooms: number | null;
+  observed_fields?: boolean;
+  observed_area?: number | null;
+  floor_conflict?: boolean;
+  forecast_basis?: 'versioned' | 'historical_unverified';
+  legacy_saved_estimate?: {predicted_price:number;undervalued_pct:number};
   versioned_forecast?: VersionedRadarForecast;
   valuation_fields?: Partial<ApartmentInput>;
   published_on?: string | null;

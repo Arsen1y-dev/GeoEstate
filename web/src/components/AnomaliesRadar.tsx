@@ -1,5 +1,5 @@
 import { verifiedForecast, forecastDeltaLabel, forecastFallback } from "../utils/versionedRadar";
-import { availabilityLabel, availabilityRank, groupOffers, type GroupedOffer } from '../utils/availability';
+import { availabilityLabel, availabilityRank, availabilityState, groupOffers, type GroupedOffer } from '../utils/availability';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Heart, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
 import { addressMatchesMarket, cityId } from '../utils/cities.mjs';
@@ -32,11 +32,11 @@ type Sort = 'discount' | 'profit' | 'price' | 'drop';
 type RadarData = OfferRadarResult & { unmatchedCity: number; invalidNumbers: number; invalidCards: number };
 
 function apartmentSummary(item: RadarOffer) {
-  const rooms = item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`;
+  const rooms = item.rooms === 0 ? 'Студия' : item.rooms == null ? 'Комнаты не указаны' : `${item.rooms} комн.`;
   const presentFloor = typeof item.floor === 'number' && Number.isInteger(item.floor) && item.floor > 0 ? item.floor : undefined;
   const floor = presentFloor == null ? '' : ` · этаж ${presentFloor}${typeof item.floors_total === 'number' &&
     Number.isInteger(item.floors_total) && item.floors_total >= presentFloor ? ` из ${item.floors_total}` : ''}`;
-  return `${rooms} · ${formatDecimal(item.area_total)} м²${floor}`;
+  return `${rooms} · ${item.observed_fields && item.observed_area==null ? "Площадь не указана" : formatDecimal(item.area_total)+" м²"}${floor}`;
 }
 function marketStatus(item: RadarOffer) {
   return availabilityLabel(item);
@@ -96,13 +96,13 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   useEffect(() => { setPage(1); }, [selectedCity]);
   useEffect(() => {
     if (!visible) return;
-    const scope = `${selectedCity}:${discount}:${reload}`;
+    const scope = `${selectedCity}:${discount}:${includeArchive}:${reload}`;
     if (lastReady.current === scope) return;
     lastReady.current = null;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => { controller.abort(); setStatus('error'); }, 28000);
     setStatus('loading'); setData(undefined);
-    void fetchOfferRadar(selectedCity, discount, controller.signal, true).then(result => {
+    void fetchOfferRadar(selectedCity, discount, controller.signal, true, includeArchive).then(result => {
       if (controller.signal.aborted) return;
       lastReady.current = scope;
       const unique = new Map<string, RadarOffer>();
@@ -123,7 +123,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
       if (!controller.signal.aborted) setStatus('error');
     }).finally(() => window.clearTimeout(timeout));
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [selectedCity, discount, reload, visible]);
+  }, [selectedCity, discount, includeArchive, reload, visible]);
 
   useEffect(()=>{
     if (budget==null) return;
@@ -134,15 +134,15 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   const limits = ([['minPrice','От',formatRub],['maxPrice','До',formatRub],['minArea','Площадь от',(v:number)=>formatDecimal(v)+' м²'],['maxArea','Площадь до',(v:number)=>formatDecimal(v)+' м²'],['from',filters.dateType==='first'?'Впервые с':'Опубликовано с',undefined],['to',filters.dateType==='first'?'Впервые по':'Опубликовано по',undefined]] as const).filter(([key])=>filters[key]);
   const matching = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-    const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown' && row.snapshot_status !== 'withdrawn')
-      && (rooms === 'all' || (rooms === '4' ? row.rooms >= 4 : row.rooms === Number(rooms)))
+    const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown' && availabilityState(row)!=='withdrawn')
+      && (rooms === 'all' || (rooms === '4' ? row.rooms != null && row.rooms >= 4 : row.rooms === Number(rooms)))
       && (!term || `${row.address} ${row.offer_id} ${row.h3_res8 ?? ''}`.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').includes(term))
       && (budget == null || row.actual_price <= budget)
       && matchesRadarFilters(row, filters, selectedCity, saved));
-    return items.sort((a, b) => sort === 'price' ? a.actual_price - b.actual_price
+    return items.sort((a, b) => availabilityRank(a)-availabilityRank(b) || Number(a.forecast_basis==='historical_unverified')-Number(b.forecast_basis==='historical_unverified') || (sort === 'price' ? a.actual_price - b.actual_price
       : sort === 'drop' ? (b.price_drop_pct ?? 0) - (a.price_drop_pct ?? 0) || b.undervalued_pct - a.undervalued_pct
         : sort === 'profit' ? (b.predicted_price - b.actual_price) - (a.predicted_price - a.actual_price)
-          : availabilityRank(a)-availabilityRank(b) || b.undervalued_pct - a.undervalued_pct);
+          : b.undervalued_pct - a.undervalued_pct));
   }, [data, includeArchive, rooms, search, filters, selectedCity, saved, sort, budget]);
   useEffect(() => { setPage(1); }, [search, rooms, includeArchive, discount, sort, filters, budget]);
   const grouped=useMemo(()=>groupOffers(matching),[matching]);
@@ -200,11 +200,12 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   </button>;
   const sellerPrice = (item: RadarOffer) => <>
     <strong>{formatRub(item.actual_price)}</strong>
-    <small>{formatRub(item.actual_price / item.area_total)}/м²</small>
+    {(!item.observed_fields || item.observed_area!=null) && <small>{formatRub(item.actual_price / item.area_total)}/м²</small>}
   </>;
   const modelDifference = (item: RadarOffer) => <>
     <strong>{formatDecimal(item.undervalued_pct)}%</strong>
-    {data?.versioned_forecasts?.state!=='unavailable' && item.versioned_forecast && (verifiedForecast(item) ? <small title="Пакетный прогноз, сверенный при загрузке">Пересчёт: {forecastDeltaLabel(verifiedForecast(item)!.undervalued_pct)}</small> : <small>{forecastFallback(item)}</small>)}
+    {item.forecast_basis==='historical_unverified' && <small>Историческая оценка</small>}
+    {data?.versioned_forecasts?.state!=='unavailable' && item.versioned_forecast && (verifiedForecast(item) ? <small title="Пакетный прогноз, сверенный при загрузке">{item.forecast_basis==='versioned' ? 'Проверенная версия' : 'Пересчёт: '+forecastDeltaLabel(verifiedForecast(item)!.undervalued_pct)}</small> : <small>{forecastFallback(item)}</small>)}
     {requiresListingReview(item) && <small className="offer-review-text">Требует проверки</small>}
   </>;
   const recheck = (item: RadarOffer) => radarTimestampLabel(item.last_recheck_at, selectedCity) ?? 'Нет записи';
@@ -259,8 +260,8 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
         {data?.versioned_forecasts && <div className="offer-muted" role="status">
           {data.versioned_forecasts.state==='unavailable' ? 'Показаны сохранённые оценки без версии модели. Пакетный пересчёт пока недоступен.' : <>
             Пакетный пересчёт сверён: {formatNum(data.versioned_forecasts.matched_count)} из {formatNum(data.versioned_forecasts.shortlist_count)} карточек сохранённой выборки.
-            {!data.versioned_forecasts.source_snapshot_matches && ' Исходная выборка изменилась; показаны только совпавшие карточки.'}
-            {' '}Это не весь рынок. Сортировка и фильтр скидки остаются по сохранённой оценке.
+            {!data.versioned_forecasts.source_snapshot_matches && ' Исходная выборка изменилась; остальные карточки отмечены как исторические.'}
+            {' '}Это не весь рынок. Скидка и сортировка используют проверенную версию, если она есть; иначе явно указана историческая оценка.
           </>}
         </div>}
         <div className="offer-results-head"><p><strong>{formatNum(matching.length)}</strong> по фильтрам{matching.length!==grouped.length && ` · Карточек: ${formatNum(grouped.length)}`}</p>

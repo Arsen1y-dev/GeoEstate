@@ -4,7 +4,7 @@ import { cycleDialogFocus } from '../utils/dialogFocus';
 import { formatDecimal, formatRub } from '../utils/format';
 import { CITY_NAMES } from '../utils/marketSections';
 
-export type CompareRow = { key: string; label: string; city: string; rooms: number | null; area: number;
+export type CompareRow = { key: string; label: string; city: string; rooms: number | null; area: number | null;
   price: number; type: 'offer'|'estimate'; day: string | null; availabilityLabel?: string; recorded?: number | null; seller?: number; source?: string };
 
 export function FavoriteComparison({ rows, onClose, onClear }: { rows: CompareRow[]; onClose: () => void; onClear: () => void }) {
@@ -42,12 +42,12 @@ export function FavoriteComparison({ rows, onClose, onClear }: { rows: CompareRo
             <span>{row.label}</span><small>{CITY_NAMES[row.city]}</small>
           </th>)}</tr></thead>
           <tbody>
-            <tr><th scope="row">Площадь</th>{rows.map(row => <td key={row.key}>{formatDecimal(row.area)} м²</td>)}</tr>
+            <tr><th scope="row">Площадь</th>{rows.map(row => <td key={row.key}>{row.area==null?'Не указана':formatDecimal(row.area)+' м²'}</td>)}</tr>
             <tr><th scope="row">Комнаты</th>{rows.map(row => <td key={row.key}>{row.rooms === 0 ? 'Студия' : row.rooms ?? '—'}</td>)}</tr>
             <tr><th scope="row">Сохранённая цена</th>{rows.map(row => <td key={row.key}>
               <strong>{formatRub(row.price)}</strong><small>{row.type === 'offer' ? `Из объявления${row.source ? ` · ${row.source}` : ''}` : 'Из модели'}</small>
             </td>)}</tr>
-            <tr><th scope="row">Цена за м²</th>{rows.map(row => <td key={row.key}>{row.area > 0 ? `${formatRub(row.price / row.area)} / м²` : '—'}</td>)}</tr>
+            <tr><th scope="row">Цена за м²</th>{rows.map(row => <td key={row.key}>{row.area != null && row.area > 0 ? `${formatRub(row.price / row.area)} / м²` : '—'}</td>)}</tr>
             <tr><th scope="row">Дата значения</th>{rows.map(row => <td key={row.key}>{row.day ?? 'Нет даты'}<small>{row.type === 'offer' ? 'Наблюдение' : 'Расчёт'}</small></td>)}</tr>
             {rows.some(row=>row.type==='offer') && <tr><th scope="row">Статус</th>{rows.map(row=><td key={row.key}>{row.availabilityLabel??'—'}</td>)}</tr>}
             {rows.some(row => row.recorded != null) && <tr><th scope="row">Последняя записанная цена</th>

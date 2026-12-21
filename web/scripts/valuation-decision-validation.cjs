@@ -62,7 +62,7 @@ const digits = s => s.replace(/\D/g, '');
       await search.fill('Филёвская');
       await page.locator(`[id="radar-moscow:yandex:${id}"]`).click();
       const detail = page.getByRole('dialog',{name:'Сведения об объявлении'});
-      await detail.getByText('% ниже оценки модели',{exact:false}).waitFor();
+      await detail.getByText('% ниже прогноза',{exact:false}).waitFor();
       for (const label of [/только доля/, /торги со стартовой ценой/, /Условия продажи и полная стоимость/]) await detail.getByText(label).waitFor();
       const status = await detail.locator('.offer-status').innerText();
       assert.match(status,real ? /На .+ не отмечено снятым/ : /На 9 дек.*не отмечено снятым/);

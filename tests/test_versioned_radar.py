@@ -45,6 +45,16 @@ class BatchOverlay(TestCase):
         for row in [source_row(),source_row('1',valuation_fields={'area_kitchen':7,'is_apartments':False}),source_row('2',rooms=0,valuation_fields={})]:
             self.assertEqual(payload(row),producer.payload(row))
             self.assertEqual(digest(payload(row)),producer.digest(producer.payload(row)))
+    def test_quick_payload_matches_calculator_neutral_fields(self):
+        row=source_row(floor=None,floors_total=None,valuation_fields={'has_furniture':False})
+        self.assertEqual(payload(row),{'city':CITY,'rooms':2,'area_total':40.,'latitude':51.53,'longitude':46.03,'is_studio':False})
+        self.assertEqual(payload(row),producer.payload(row))
+        self.assertIn('description',payload(source_row(floor=3,floors_total=None,valuation_fields={})))
+        for bad in [source_row(rooms=None),source_row(observed_fields=True,observed_area=None),
+                    source_row(observed_fields=True,observed_area=40,floor_conflict=True)]:
+            for fn in (payload, producer.payload):
+                with self.assertRaises(ValueError): fn(bad)
+
     def test_side_by_side_negative_discount_does_not_change_old_ranking_or_price(self):
         originals=deepcopy(self.rows)
         projected,meta=self.project()

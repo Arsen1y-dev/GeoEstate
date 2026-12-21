@@ -17,10 +17,10 @@ export function priceWarning(price?: number, prediction?: number, saved?: RadarE
   if (!price || !Number.isFinite(price)) return;
   if (prediction && requiresListingReview({ actual_price: price, predicted_price: prediction })) return 'current';
   // A different model result doesn't resolve the original anomaly. Editing the seller's price does invalidate the old flag.
-  if (saved && price === saved.askingPrice && requiresListingReview({ actual_price: price, predicted_price: saved.predictedPrice })) return 'saved';
+  if (saved && price === saved.askingPrice && (requiresListingReview({ actual_price: price, predicted_price: saved.predictedPrice }) || (saved.historicalPrice != null && requiresListingReview({ actual_price: price, predicted_price: saved.historicalPrice })))) return 'saved';
 }
 
-export function hasUsableListingNumbers(item: Pick<AnomalyItem, 'actual_price' | 'predicted_price' | 'area_total' | 'rooms' | 'undervalued_pct'>): boolean {
+export function hasUsableListingNumbers(item: Pick<AnomalyItem, 'actual_price' | 'predicted_price' | 'area_total' | 'undervalued_pct'> & {rooms:number|null}): boolean {
   return [item.actual_price, item.predicted_price, item.area_total].every(value => Number.isFinite(value) && value > 0) &&
-    Number.isInteger(item.rooms) && item.rooms >= 0 && Number.isFinite(item.undervalued_pct);
+    (item.rooms === null || Number.isInteger(item.rooms) && item.rooms >= 0 && item.rooms <= 10) && Number.isFinite(item.undervalued_pct);
 }

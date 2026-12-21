@@ -153,7 +153,7 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
   const { meta } = useGeoEstate();
   const prediction = result?.prediction;
   const spatial = prediction?.spatial_metrics;
-  const range = prediction?.confidence_interval;
+  const range = prediction?.confidence_interval ?? radarEstimate?.forecastRange;
   const comparedPrice = prediction?.predicted_price ?? radarEstimate?.predictedPrice;
   const previous = matchedRadarEstimate(result?.radarEstimate, listingReference, city);
   const warning = listingReference && priceWarning(price, comparedPrice, previous);
@@ -192,7 +192,9 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
               <>
                 <p className="price-value">{formatRub(radarEstimate.predictedPrice)}</p>
                 {area > 0 && <p className="unit-value">{formatRub(radarEstimate.predictedPrice / area)} за м² · {formatDecimal(area)} м²</p>}
-                <p className="valuation-help">В выгрузке радара нет диапазона и версии модели.</p>
+                {radarEstimate.forecastRange && <p className="valuation-help">Диапазон оценки: {formatRub(radarEstimate.forecastRange.lower_bound)} – {formatRub(radarEstimate.forecastRange.upper_bound)}</p>}
+                {radarEstimate.historicalPrice != null && radarEstimate.historicalPrice !== radarEstimate.predictedPrice && <p className="valuation-help">Историческая оценка: {formatRub(radarEstimate.historicalPrice)}</p>}
+                <p className="valuation-help">{radarEstimate.forecastBasis==='versioned' ? 'Версионированный пересчёт из радара · модель '+radarEstimate.modelVersion?.slice(0,10) : 'Историческая оценка: версия и диапазон не сохранены.'}</p>
               </>
             ) : forecastUnavailable ? (
               <>
@@ -234,7 +236,7 @@ export function ValuationResult({ priceLabel, priceEditor, forecastUnavailable, 
           </button>
           {error
             ? <p className="valuation-help recalculate-error">Не удалось пересчитать. Показана прежняя оценка из радара. Попробуйте ещё раз.</p>
-            : <p className="valuation-help">В радаре сохранён прежний прогноз без версии модели. Пересчёт использует текущую модель и параметры формы.</p>}
+            : <p className="valuation-help">Пересчёт использует текущую модель и параметры формы; прежняя оценка остаётся отдельной.</p>}
         </div>}
         {comparableInput && nearby.data && <div className="valuation-evidence">
           <h3>Данные для сравнения</h3>

@@ -179,7 +179,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
   }, [review]);
 
   const allRows = useMemo<CompareRow[]>(()=>[
-    ...offers.filter(({offer}) => addressMatchesMarket(offer.city ?? '', offer.address)).map(({key,offer})=>({key:`offer:${key}`,label:offer.address,city:offer.city??'',rooms:offer.rooms,area:offer.area_total,
+    ...offers.filter(({offer}) => addressMatchesMarket(offer.city ?? '', offer.address)).map(({key,offer})=>({key:`offer:${key}`,label:offer.address,city:offer.city??'',rooms:offer.rooms,area:!('market_only' in offer) && offer.observed_fields && offer.observed_area==null ? null : offer.area_total,
       price:offer.actual_price,type:'offer' as const,source:SOURCE_NAMES[offer.source??''],day:radarTimestampLabel(offer.price_observed_at,offer.city??'moscow'),availabilityLabel:availabilityLabel(tracking.byKey[key]),recorded:tracking.byKey[key]?.latest_price})),
     ...estimates.filter(({estimate}) => {
       const city = estimate.input.city ?? '';
@@ -314,7 +314,7 @@ export function Favorites({ visible, onRestore, onMap, returnTrail }: FavoritesP
           const wasRequested = returnTrail && isSameOffer(offer, returnTrail.offer, city);
           return <li key={key} data-testid="favorite-offer" data-offer-id={offer.offer_id} data-source={offer.source}
             data-city={city} ref={node => { setRow(`offer:${key}`,node); if (wasRequested) returnRow.current = node; }} tabIndex={-1}>
-            <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{scoped ? CITY_NAMES[city] : 'Ранее сохранённое объявление'} · {offer.rooms===0?'Студия':offer.rooms==null?'Комнаты не указаны':`${offer.rooms} комн.`} · {formatDecimal(offer.area_total)} м² · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p>
+            <div className="favorite-main-info"><div><h3>{offer.address}</h3><p className="market-note">{scoped ? CITY_NAMES[city] : 'Ранее сохранённое объявление'} · {offer.rooms===0?'Студия':offer.rooms==null?'Комнаты не указаны':`${offer.rooms} комн.`} · {!('market_only' in offer) && offer.observed_fields && offer.observed_area==null ? 'Площадь не указана' : formatDecimal(offer.area_total)+' м²'} · {SOURCE_NAMES[offer.source??'']??'Выгрузка'}</p>
                 {!matchingCity && <p className="market-note favorite-geo-warning">Город в адресе не совпадает с сохранённым. Снимок оставлен без изменений.</p>}</div>
               <div><p className="market-note">Сохранённая цена предложения</p><strong>{formatRub(offer.actual_price)}</strong><p className="market-note">Сохранено {observationDate(savedAt)}</p></div></div>
             {scoped ? <PriceTracking offer={offer} status={tracking.state} item={tracking.byKey[key]} failed={tracking.failed.has(key)} review={entry.review}/>

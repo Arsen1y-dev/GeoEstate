@@ -30,6 +30,9 @@ def api(path, body=None):
 def payload(row):
     city = row.get('city')
     if city not in CITIES: raise ValueError('unsupported_city')
+    if row.get('observed_fields') is True:
+        if row.get('observed_area') is None: raise ValueError('invalid_area_total')
+        if row.get('floor_conflict'): raise ValueError('floor_above_total')
     data = {k: row.get(k) for k in ('city','rooms','area_total','latitude','longitude')}
     for key in ('rooms','area_total','latitude','longitude'):
         value = data[key]
@@ -50,7 +53,10 @@ def payload(row):
         if key in fields and not lo<=fields[key]<=hi: raise ValueError('invalid_'+key)
     if fields.get('area_living',0)+fields.get('area_kitchen',0)>data['area_total']+0.1: raise ValueError('areas_conflict')
     data.update(optional);data.update(fields);data['is_studio']=row['rooms']==0
-    return {**DEFAULTS,**data}
+    # Match the calculator's emptyDraft/hasDetails rule; explicitly passing
+    # neutral defaults with no details incorrectly selected the full model.
+    has_details = bool(optional) or any(value != DEFAULTS.get(key) for key,value in fields.items())
+    return {**DEFAULTS,**data} if has_details else {k:v for k,v in data.items() if k in ('city','rooms','area_total','latitude','longitude','is_studio')}
 
 def validated_result(pred):
     if pred.get('status')!='success' or any(not isinstance(pred.get(k),str) or not re.fullmatch(r'[0-9a-f]{64}',pred[k]) for k in VERSIONS):

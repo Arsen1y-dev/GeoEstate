@@ -7,6 +7,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -170,7 +171,18 @@ def _observe(timeline, conflicts, stamp, price, status):
 FORECAST_FIELDS = {'source','offer_id','city','url','address','rooms','area_total','floor','floors_total', 'price',
                    'predicted_price','h3_res8','is_closed','first_seen_at','last_checked_at'}
 CATALOG_FIELDS = quality_projection.VALUATION_FIELDS | quality.FIELDS | {'source','offer_id','url','address','first_seen_at','parsed_at','last_checked_at','publication_date',
-                  'price','is_closed','latitude','longitude','is_share'}
+                  'price','is_closed','latitude','longitude','is_share','rooms','area_total','floor','floors_total'}
+
+
+@lru_cache(maxsize=3)
+def _catalog_rows(listings, signature, accepted):
+    # Recheck journals and the listing CSV have different lifetimes. Avoid
+    # rereading hundreds of MB of unchanged catalogue for a single price event.
+    # Signature includes inode, ctime, mtime and size; never reuse on a rewrite.
+    rows = tuple(_rows(listings, CATALOG_FIELDS, accepted))
+    if _signature(listings) != signature:
+        raise OSError('catalogue changed during read')
+    return rows
 
 
 class RadarData:
@@ -193,7 +205,7 @@ class RadarData:
         def observe(key, stamp, price, status):
             _observe(observed[key], conflicts[key], stamp, price, status)
 
-        for row in _rows(listings, CATALOG_FIELDS, saved):
+        for row in _catalog_rows(listings, _signature(listings), frozenset(saved)):
             key = _identity(row)
             captured, first, last = _date(row.get('parsed_at')), _date(row.get('first_seen_at')), _date(row.get('last_checked_at'))
             first_seen[key] = _earliest(first_seen.get(key), first, captured)
@@ -225,15 +237,22 @@ class RadarData:
                 continue
             grade = _number(row.get('predicted_price'), 1, 1e11)
             area = _number(row.get('area_total'), 1, 500)
-            rooms = _number(row.get('rooms'), 0, 10, True)
-            if grade is None or area is None or rooms is None:
+            # The forecast export contains model input (including imputation), not
+            # current observed listing attributes. Never present those as facts.
+            rooms = _number(details.get('rooms'), 0, 10, True)
+            floor = _number(details.get('floor'), 1, 100, True)
+            floors_total = _number(details.get('floors_total'), 1, 100, True)
+            conflict = floor is not None and floors_total is not None and floor > floors_total
+            if conflict:
+                floor = floors_total = None
+            observed_area = _number(details.get('area_total'), 10, 500)
+            if observed_area is not None:
+                area = observed_area
+            if grade is None or area is None:
                 self.invalid_count += 1
                 continue
             price_at_snapshot = _number(row.get('price'), 1, 1e11)
             first = _earliest(first_seen.get(key), _date(row.get('first_seen_at')))
-            fallback_last = _latest(_date(row.get('last_checked_at')), first)
-            if first and _timestamp(fallback_last) > _timestamp(first):
-                checked[key] = _latest(checked.get(key), fallback_last)
             seq = observed.get(key, {})
             # Forecast exports supply the saved current quote, not an earlier quote at first_seen.
             # Their fallback timestamps never add price history: only catalogue and log evidence does.
@@ -256,8 +275,8 @@ class RadarData:
                 'review_reason': reason, 'valuation_fields': valuation_fields(details,area),
                 'offer_id': key[1], 'source': key[0], 'city': city,
                 'address': str(details.get('address') or row.get('address') or 'Адрес не указан')[:260],
-                'rooms': rooms, 'area_total': area, 'floor': _number(row.get('floor'), 1, 100, True),
-                'floors_total': _number(row.get('floors_total'), 1, 100, True), 'h3_res8': row.get('h3_res8') or '',
+                'rooms': rooms, 'area_total': area, 'floor': floor,
+                'floors_total': floors_total, 'observed_fields': True, 'observed_area': observed_area, 'floor_conflict': conflict, 'h3_res8': row.get('h3_res8') or '',
                 'latitude': y, 'longitude': x, 'url': parsed_link[1] if parsed_link and parsed_link[0] == key else None,
                 'predicted_price': grade, 'actual_price': price, 'undervalued_pct': round(100 * (grade - price) / grade, 4),
                 'is_closed': latest_state == 'withdrawn', 'snapshot_status': latest_state,
@@ -289,7 +308,7 @@ def _data(city):
 
 
 @router.get('')
-def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90), include_versioned: bool = Query(False)):
+def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90), include_versioned: bool = Query(False), include_archive: bool = Query(True)):
     require_model_city(city)  # Forecast-backed shortlist cannot serve unscored city listings.
     data = _data(city)
     shortlist = sorted((item for item in data.items.values() if item['undervalued_pct'] >= (0 if include_versioned is True else min_undervalued_pct)),
@@ -299,12 +318,22 @@ def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)
     items = [item for item in shortlist if item['undervalued_pct'] >= min_undervalued_pct]
     meta = {}
     if include_versioned is True:
-        items, forecast_meta = versioned_radar.project(city, shortlist, items)
+        # Apply the threshold to the same forecast that is shown and used for
+        # sorting. Default route remains a historical shortlist for batch intake.
+        items, forecast_meta = versioned_radar.project(city, shortlist, shortlist)
+        items = [versioned_radar.serving_estimate(row) for row in items]
+        items = [row for row in items if row['undervalued_pct'] >= min_undervalued_pct]
+        rank = {'active': 0, 'stale': 1, 'unchecked': 2, 'withdrawn': 3}
+        items.sort(key=lambda row: (rank.get(row['availability'], 4),
+            row['forecast_basis'] != 'versioned', -row['undervalued_pct'], row['source'], row['offer_id']))
         meta['versioned_forecasts'] = forecast_meta
+    if include_archive is False:
+        items = [row for row in items if not row['is_closed'] and row['snapshot_status']=='observed' and row['availability']!='withdrawn']
     closed = sum(row['is_closed'] for row in items)
     unknown = sum(row['snapshot_status'] == 'unknown' for row in items)
     # Rows are already validated JSON primitives, without model/datetime objects.
-    return JSONResponse({**meta,'items': items, 'total_found': len(items), 'active_count': len(items) - closed - unknown,
+    counts = {state: sum(row['availability']==state for row in items) for state in ('active','stale','unchecked','withdrawn')}
+    return JSONResponse({**meta,'items': items, 'total_found': len(items), 'active_count': counts['active'], 'availability_counts': counts,
                          'closed_count': closed, 'unknown_count': unknown, 'invalid_count': data.invalid_count,
                          'observed_at': max((row['last_recheck_at'] or row['snapshot_at'] for row in items if row['last_recheck_at'] or row['snapshot_at']),
                                             key=_timestamp, default=None)})
