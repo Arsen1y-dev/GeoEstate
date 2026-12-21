@@ -1,0 +1,40 @@
+[Unit]
+Description=GeoEstate Qwen 1.7B private advisory model
+ConditionFileNotEmpty=/opt/geoestate-qwen-local/qwen.gguf
+StartLimitIntervalSec=15min
+StartLimitBurst=2
+
+[Service]
+Type=exec
+User=geoestate-qwen
+DynamicUser=yes
+SupplementaryGroups=nogroup
+WorkingDirectory=/opt/geoestate-qwen-local
+Environment=OMP_NUM_THREADS=1
+Environment=LD_LIBRARY_PATH=/opt/geoestate-qwen-local/llama-b13093:/opt/geoestate-qwen-local/runtime-deps
+ExecStart=/opt/geoestate-qwen-local/llama-b13093/llama-server -m /opt/geoestate-qwen-local/qwen.gguf -t 1 -tb 1 -ngl 0 -c 512 -b 64 -ub 64 -np 1 --alias /tmp/geoestate-llm-pilot.r3gHKF03/qwen.gguf --host 127.0.0.1 --port 19091 --no-warmup --no-webui
+# Restart intentionally managed by the gated timer, never immediately.
+Restart=no
+CPUQuota=50%
+CPUWeight=1
+Nice=19
+MemoryHigh=2306867200
+MemoryMax=2621440000
+MemorySwapMax=0
+TasksMax=24
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
