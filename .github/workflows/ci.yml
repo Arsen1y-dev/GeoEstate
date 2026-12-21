@@ -2,7 +2,7 @@ name: GeoEstate CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "geoestate/10-of-10-*"]
   pull_request:
     branches: [main]
 
@@ -88,6 +88,7 @@ jobs:
           pipeline.engels_live.test_cycle
           pipeline.engels_live.test_yandex_pilot
           pipeline.engels_live.test_release_check
+          pipeline.engels_live.test_routing
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
