@@ -43,7 +43,19 @@ systemctl reload nginx
 # Trust the actual certificate (no -k); direct loopback while preserving IP origin/SNI.
 curl_tls=(curl --noproxy '*' --connect-to 95.170.96.134:443:127.0.0.1:443 --max-time 10 -fsS)
 curl_http=(curl --noproxy '*' --connect-to 95.170.96.134:80:127.0.0.1:80 --max-time 10 -fsS)
-"${curl_tls[@]}" https://95.170.96.134/ > "$release/https-index"
+# nginx reload returns after sending the signal, before the new workers are
+# necessarily accepting connections. Wait for the exact new public root, not
+# merely for a response. A persistent 404 or mismatch still triggers rollback.
+ready=0
+for attempt in {1..10}; do
+    if "${curl_tls[@]}" https://95.170.96.134/ > "$release/https-index" 2> "$release/readiness-error" &&
+       [[ $(hash "$release/https-index") == "$(hash /var/www/geoestate/index.html)" ]]; then
+        ready=1
+        break
+    fi
+    sleep 1
+done
+[[ $ready == 1 ]]
 "${curl_http[@]}" http://95.170.96.134/ > "$release/http-index"
 [[ $(hash "$release/https-index") == "$(hash /var/www/geoestate/index.html)" ]]
 [[ $(hash "$release/http-index") == "$(hash "$release/https-index")" ]]
