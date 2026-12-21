@@ -1,5 +1,5 @@
 import { verifiedForecast, forecastDeltaLabel, forecastFallback } from "../utils/versionedRadar";
-import { availabilityLabel, availabilityRank, groupOffers, type GroupedOffer } from '../utils/availability';
+import { availabilityLabel, availabilityRank, availabilityState, groupOffers, type GroupedOffer } from '../utils/availability';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Heart, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
 import { addressMatchesMarket, cityId } from '../utils/cities.mjs';
@@ -96,13 +96,13 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   useEffect(() => { setPage(1); }, [selectedCity]);
   useEffect(() => {
     if (!visible) return;
-    const scope = `${selectedCity}:${discount}:${reload}`;
+    const scope = `${selectedCity}:${discount}:${includeArchive}:${reload}`;
     if (lastReady.current === scope) return;
     lastReady.current = null;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => { controller.abort(); setStatus('error'); }, 28000);
     setStatus('loading'); setData(undefined);
-    void fetchOfferRadar(selectedCity, discount, controller.signal, true).then(result => {
+    void fetchOfferRadar(selectedCity, discount, controller.signal, true, includeArchive).then(result => {
       if (controller.signal.aborted) return;
       lastReady.current = scope;
       const unique = new Map<string, RadarOffer>();
@@ -123,7 +123,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
       if (!controller.signal.aborted) setStatus('error');
     }).finally(() => window.clearTimeout(timeout));
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [selectedCity, discount, reload, visible]);
+  }, [selectedCity, discount, includeArchive, reload, visible]);
 
   useEffect(()=>{
     if (budget==null) return;
@@ -134,7 +134,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   const limits = ([['minPrice','От',formatRub],['maxPrice','До',formatRub],['minArea','Площадь от',(v:number)=>formatDecimal(v)+' м²'],['maxArea','Площадь до',(v:number)=>formatDecimal(v)+' м²'],['from',filters.dateType==='first'?'Впервые с':'Опубликовано с',undefined],['to',filters.dateType==='first'?'Впервые по':'Опубликовано по',undefined]] as const).filter(([key])=>filters[key]);
   const matching = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-    const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown' && row.snapshot_status !== 'withdrawn')
+    const items = (data?.items ?? []).filter(row => (!row.city || row.city === selectedCity) && (includeArchive || !row.is_closed && row.snapshot_status !== 'unknown' && availabilityState(row)!=='withdrawn')
       && (rooms === 'all' || (rooms === '4' ? row.rooms != null && row.rooms >= 4 : row.rooms === Number(rooms)))
       && (!term || `${row.address} ${row.offer_id} ${row.h3_res8 ?? ''}`.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').includes(term))
       && (budget == null || row.actual_price <= budget)

@@ -16,9 +16,9 @@ const annotation={state:'matched',predicted_price:6000000,predicted_price_per_m2
     if(r.request().method()!=='GET')throw Error('Unexpected non-GET');
     if(u.pathname==='/health')return r.fulfill({json:{status:'ok',model_loaded:true}});
     if(u.pathname.endsWith('/offer-radar')){
-      requests.push(u.searchParams.get('include_versioned'));
-      const items=[{...old,predicted_price:6000000,undervalued_pct:33.3333,forecast_basis:'versioned',legacy_saved_estimate:{predicted_price:5000000,undervalued_pct:20},versioned_forecast:annotation},{...old,offer_id:'12346',address:'Москва, Тестовая улица, 2',rooms:null,forecast_basis:'historical_unverified',versioned_forecast:{state:'stale'}},{...old,offer_id:'12347',address:'Москва, Тестовая улица, 3',versioned_forecast:{...annotation,undervalued_pct:80}}];
-      return r.fulfill({json:{items,total_found:3,active_count:3,closed_count:0,versioned_forecasts:{state:'available',scope:'saved_forecast_shortlist',market_complete:false,basis:'legacy_saved_forecast',source_snapshot_matches:false,shortlist_count:3,matched_count:1,stale_count:2}}});
+      requests.push([u.searchParams.get('include_versioned'),u.searchParams.get('include_archive')]);
+      const items=[{...old,predicted_price:6000000,undervalued_pct:33.3333,forecast_basis:'versioned',legacy_saved_estimate:{predicted_price:5000000,undervalued_pct:20},versioned_forecast:annotation},{...old,offer_id:'12346',address:'Москва, Тестовая улица, 2',rooms:null,observed_fields:true,observed_area:null,forecast_basis:'historical_unverified',versioned_forecast:{state:'stale'}},{...old,offer_id:'12347',address:'Москва, Тестовая улица, 3',versioned_forecast:{...annotation,undervalued_pct:80}},{...old,offer_id:'12348',address:'Москва, Тестовая улица, 4',is_closed:true,snapshot_status:'withdrawn'}];
+      return r.fulfill({json:{items,total_found:4,active_count:3,closed_count:1,versioned_forecasts:{state:'available',scope:'saved_forecast_shortlist',market_complete:false,basis:'legacy_saved_forecast',source_snapshot_matches:false,shortlist_count:3,matched_count:1,stale_count:2}}});
     }
     if(u.pathname.includes('/offer-radar/'))return r.fulfill({json:{history:[]}});
     if(u.pathname.startsWith('/api/'))return r.fulfill({status:503,json:{}});
@@ -30,11 +30,12 @@ const annotation={state:'matched',predicted_price:6000000,predicted_price_per_m2
   const first=page.locator('#radar-moscow\\:yandex\\:12345');await first.waitFor();
   await page.getByText('Проверенная версия',{exact:true}).waitFor();
   assert.equal(await page.getByText('Проверенная версия',{exact:true}).count(),1);
-  await page.getByText(/Комнаты не указаны/).waitFor();
+  await page.getByText(/Комнаты не указаны.*Площадь не указана/).waitFor();
+  assert.equal(await page.locator('[id="radar-moscow:yandex:12348"]').count(),0);
   assert(!await page.getByText(/Пересчёт: 80/).count());
   await page.getByText('Пересчёт устарел',{exact:true}).waitFor();
   await page.getByText(/Это не весь рынок. Скидка и сортировка используют проверенную версию/).waitFor();
-  assert.equal(requests[0],'true');
+  assert.deepEqual(requests[0],['true','false']);
   await first.click();const dialog=page.getByRole('dialog',{name:'Сведения об объявлении'});
   await dialog.getByText('Проверенная версия модели').waitFor();
   await dialog.getByText(/Пакетный пересчёт:/).click();
@@ -42,6 +43,9 @@ const annotation={state:'matched',predicted_price:6000000,predicted_price_per_m2
   assert(await dialog.getByText('aaaaaaaaaa',{exact:true}).isVisible());
   assert(await dialog.getByText(/Сохранённая прежняя оценка и история/).isVisible());
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.goto(base+'?section=radar&city=moscow&archive=1');
+  await page.locator('[id="radar-moscow:yandex:12348"]').waitFor();
+  assert.deepEqual(requests.at(-1),['true','true']);
   assert.deepEqual(errors,[]);
   console.log('PASS',width,'canonical verified price and historical provenance, unknown rooms, stale and incoherent delta suppressed');
   await page.close();

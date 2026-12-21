@@ -166,6 +166,10 @@ class RadarObservationTests(TestCase):
         self.assertEqual(rows[105]['availability'],'withdrawn')
         self.assertEqual(result['active_count'],0)
         self.assertEqual(result['availability_counts']['withdrawn'],1)
+        available=self.request(min_undervalued_pct=0,include_versioned=True,include_archive=False)
+        self.assertNotIn('105',{row['offer_id'] for row in available['items']})
+        self.assertEqual(available['closed_count'],0)
+        self.assertEqual(len(self.request('/yandex/105')['history']),0)  # preserved route; withdrawn not price observation
         self.assertEqual(result['availability_counts']['unchecked'],5)
 
     def test_versioned_filter_uses_same_price_as_display(self):

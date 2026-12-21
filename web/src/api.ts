@@ -238,8 +238,8 @@ export async function fetchMarketArea(query: import('./types').MarketMapQuery, c
   return data;
 }
 
-export async function fetchOfferRadar(city: string, cutoff: number, signal: AbortSignal, includeVersioned=false) {
-  const query = new URLSearchParams({ city, min_undervalued_pct: String(cutoff), ...(includeVersioned ? {include_versioned:"true"} : {}) });
+export async function fetchOfferRadar(city: string, cutoff: number, signal: AbortSignal, includeVersioned=false, includeArchive=true) {
+  const query = new URLSearchParams({ city, min_undervalued_pct: String(cutoff), ...(includeVersioned ? {include_versioned:"true"} : {}), include_archive:String(includeArchive) });
   const response = await fetch(`${API_BASE}/offer-radar?${query}`, { signal });
   if (!response.ok) throw new Error('Offer radar unavailable');
   const data: import('./types').OfferRadarResult = await response.json();

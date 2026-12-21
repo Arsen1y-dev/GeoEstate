@@ -112,7 +112,7 @@ const DashboardShell: React.FC = () => {
       controller.abort();
       setRecovered({ key: activeOfferKey });
     }, 25000);
-    void fetchOfferRadar(identity.city, 0, controller.signal).then(result => {
+    void fetchOfferRadar(identity.city, 0, controller.signal, true, true).then(result => {
       if (!controller.signal.aborted) setRecovered({ key: activeOfferKey, offer: result.items.find(row =>
         isRadarOffer(row, identity.city) && isSameOffer(row, identity, identity.city)) });
     }).catch(() => {

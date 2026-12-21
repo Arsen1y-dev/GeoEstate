@@ -69,6 +69,7 @@ export function normalizeDateLabel(date?: string | null) {
 export function matchesRadarFilters(item: RadarOffer, filters: RadarFilters, city: string, saved: Set<string>) {
   if (filters.minPrice && item.actual_price < Number(filters.minPrice) || filters.maxPrice && item.actual_price > Number(filters.maxPrice)
       || filters.minArea && item.area_total < Number(filters.minArea) || filters.maxArea && item.area_total > Number(filters.maxArea)) return false;
+  if ((filters.minArea || filters.maxArea) && item.observed_fields && item.observed_area==null) return false;
   if (filters.drop && !(typeof item.price_drop_pct === 'number' && item.price_drop_pct > 0)) return false;
   if (filters.favorites && !saved.has(offerKey(item, city))) return false;
   if (filters.from || filters.to) {

@@ -308,7 +308,7 @@ def _data(city):
 
 
 @router.get('')
-def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90), include_versioned: bool = Query(False)):
+def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90), include_versioned: bool = Query(False), include_archive: bool = Query(True)):
     require_model_city(city)  # Forecast-backed shortlist cannot serve unscored city listings.
     data = _data(city)
     shortlist = sorted((item for item in data.items.values() if item['undervalued_pct'] >= (0 if include_versioned is True else min_undervalued_pct)),
@@ -327,6 +327,8 @@ def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)
         items.sort(key=lambda row: (rank.get(row['availability'], 4),
             row['forecast_basis'] != 'versioned', -row['undervalued_pct'], row['source'], row['offer_id']))
         meta['versioned_forecasts'] = forecast_meta
+    if include_archive is False:
+        items = [row for row in items if not row['is_closed'] and row['snapshot_status']=='observed' and row['availability']!='withdrawn']
     closed = sum(row['is_closed'] for row in items)
     unknown = sum(row['snapshot_status'] == 'unknown' for row in items)
     # Rows are already validated JSON primitives, without model/datetime objects.
