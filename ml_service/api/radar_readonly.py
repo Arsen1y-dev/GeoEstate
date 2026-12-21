@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from . import offer_quality as quality, quality_projection
+from . import offer_quality as quality, quality_projection, versioned_radar
 from .market_map import BBOX, _signature
 from .market_city import (City, ENGELS, LOCALITY_FIELDS, engels_boundary, engels_row, matching_event,
                           require_market_city, require_model_city)
@@ -289,17 +289,22 @@ def _data(city):
 
 
 @router.get('')
-def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)):
+def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90), include_versioned: bool = Query(False)):
     require_model_city(city)  # Forecast-backed shortlist cannot serve unscored city listings.
     data = _data(city)
-    items = sorted((item for item in data.items.values() if item['undervalued_pct'] >= min_undervalued_pct),
-                   key=lambda row: (-row['undervalued_pct'], row['source'], row['offer_id']))
-    items = [dict(item, availability=quality.availability(item['snapshot_status'], item['last_recheck_at']))
-             for item in items]
+    shortlist = sorted((item for item in data.items.values() if item['undervalued_pct'] >= (0 if include_versioned is True else min_undervalued_pct)),
+                       key=lambda row: (-row['undervalued_pct'], row['source'], row['offer_id']))
+    shortlist = [dict(item, availability=quality.availability(item['snapshot_status'], item['last_recheck_at']))
+                 for item in shortlist]
+    items = [item for item in shortlist if item['undervalued_pct'] >= min_undervalued_pct]
+    meta = {}
+    if include_versioned is True:
+        items, forecast_meta = versioned_radar.project(city, shortlist, items)
+        meta['versioned_forecasts'] = forecast_meta
     closed = sum(row['is_closed'] for row in items)
     unknown = sum(row['snapshot_status'] == 'unknown' for row in items)
     # Rows are already validated JSON primitives, without model/datetime objects.
-    return JSONResponse({'items': items, 'total_found': len(items), 'active_count': len(items) - closed - unknown,
+    return JSONResponse({**meta,'items': items, 'total_found': len(items), 'active_count': len(items) - closed - unknown,
                          'closed_count': closed, 'unknown_count': unknown, 'invalid_count': data.invalid_count,
                          'observed_at': max((row['last_recheck_at'] or row['snapshot_at'] for row in items if row['last_recheck_at'] or row['snapshot_at']),
                                             key=_timestamp, default=None)})

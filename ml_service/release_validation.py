@@ -266,6 +266,18 @@ def independent_window_preflight(manifest, cohort, *, now=None):
                       'excluded': dict(rejects), 'qualified': len(eligible)>=n_min and len(blocks)>=100 and len(dates)>=2}
 
 
+def validate_prediction_coverage(manifest, eligible, predictions):
+    by_key = {}
+    for r in predictions:
+        k = listing_key(r)
+        a, b = finite_number(r.get('baseline_rub')), finite_number(r.get('challenger_rub'))
+        if k not in eligible or k in by_key or a is None or b is None or a <= 0 or b <= 0 or r.get('city') != manifest['city'] or r.get('feature_sha256') != eligible[k]['feature_sha256'] or r.get('baseline_sha256') != manifest['artifacts_sha256']['baseline'] or r.get('challenger_sha256') != manifest['artifacts_sha256']['challenger']:
+            raise ValueError('full finite same-city prediction coverage and frozen features required')
+        by_key[k] = (a, b)
+    if by_key.keys() != eligible.keys():
+        raise ValueError('missing predictions; do not score a screened subset')
+    return by_key
+
 def evaluate_predictions(manifest, cohort, predictions, training_fingerprints, labels_loader, *, now=None):
     """Only load labels after qualifying coverage and both full prediction vectors.
 
@@ -277,15 +289,7 @@ def evaluate_predictions(manifest, cohort, predictions, training_fingerprints, l
         return {**stats, 'labels_opened': False, 'release_qualified': False}
     if any(property_fingerprints(r) & training_fingerprints for r in eligible.values()):
         raise ValueError('training/holdout property overlap')
-    by_key = {}
-    for r in predictions:
-        k = listing_key(r)
-        a, b = finite_number(r.get('baseline_rub')), finite_number(r.get('challenger_rub'))
-        if k not in eligible or k in by_key or a is None or b is None or a <= 0 or b <= 0 or r.get('city') != manifest['city'] or r.get('feature_sha256') != eligible[k]['feature_sha256'] or r.get('baseline_sha256') != manifest['artifacts_sha256']['baseline'] or r.get('challenger_sha256') != manifest['artifacts_sha256']['challenger']:
-            raise ValueError('full finite same-city prediction coverage and frozen features required')
-        by_key[k] = (a, b)
-    if by_key.keys() != eligible.keys():
-        raise ValueError('missing predictions; do not score a screened subset')
+    by_key = validate_prediction_coverage(manifest, eligible, predictions)
     actual = {}
     for r in labels_loader():
         k = listing_key(r)

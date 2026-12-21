@@ -1,3 +1,4 @@
+import { verifiedForecast, forecastDeltaLabel, forecastFallback } from "../utils/versionedRadar";
 import { availabilityLabel } from '../utils/availability';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Calculator, Heart, MapPin, X } from 'lucide-react';
@@ -100,6 +101,7 @@ export function RadarOfferDetail({ item, city, saved, onClose, onToggleSaved, on
   const actualCity = item.city || city;
   // Only an observed price has a guaranteed date on which the item wasn't marked withdrawn.
   const status=availabilityLabel(item);
+  const versioned=verifiedForecast(item);
   const saveLabel = saved ? 'Убрать из избранного' : 'Добавить в избранное';
   return <dialog ref={sheet} className="listing-sheet offer-sheet" aria-label="Сведения об объявлении" onCancel={event => {event.preventDefault();onClose();}}
     onClick={event => { if (event.target === event.currentTarget) { const frame = event.currentTarget.getBoundingClientRect();
@@ -111,9 +113,16 @@ export function RadarOfferDetail({ item, city, saved, onClose, onToggleSaved, on
     <div className="offer-sheet-main">
       <div className="offer-quote">
         <div><p>Цена продавца</p><strong>{formatRub(item.actual_price)}</strong></div>
-        <div><p>Оценка из радара</p><span>{formatRub(item.predicted_price)}</span></div>
+        <div><p>Оценка из радара</p><span>{formatRub(item.predicted_price)}</span><small className="offer-muted">Сохранена без версии модели</small></div>
       </div>
       <p className="offer-difference"><strong>{formatDecimal(item.undervalued_pct)}% ниже оценки модели</strong>{typeof item.price_drop_pct === 'number' && item.price_drop_pct > 0 && <span>· цена снижена на {formatDecimal(item.price_drop_pct)}%</span>}</p>
+      {versioned ? <details className="offer-exclusions">
+        <summary>Пакетный пересчёт: {formatRub(versioned.predicted_price)} · {forecastDeltaLabel(versioned.undervalued_pct)}</summary>
+        <p>Сверено при загрузке с параметрами объявления и текущими версиями модели, обработки и выгрузки. Не меняет сохранённую оценку, цену продавца или историю.</p>
+        <dl><div><dt>Прогноз</dt><dd>{formatRub(versioned.predicted_price)}</dd></div><div><dt>Диапазон</dt><dd>{formatRub(versioned.confidence_interval.lower_bound)} – {formatRub(versioned.confidence_interval.upper_bound)}</dd></div>
+          <div><dt>Модель</dt><dd title={versioned.model_version}>{versioned.model_version.slice(0,10)}</dd></div><div><dt>Расчёт</dt><dd title={versioned.calculation_id}>{versioned.calculation_id.slice(0,10)}</dd></div><div><dt>Дата пересчёта</dt><dd>{radarTimestampLabel(versioned.calculated_at,actualCity)??'—'}</dd></div></dl>
+        <p className="offer-muted">Это прогноз цены предложения, а не сделки. Кнопка сравнения выполнит новый расчёт по текущим параметрам.</p>
+      </details> : <p className="offer-muted">{item.versioned_forecast ? forecastFallback(item) : 'Версионированный пересчёт не предоставлен.'} Используется сохранённая оценка.</p>}
       <p className="offer-muted offer-status">{status}</p>
       <div className="offer-actions">
         <div>

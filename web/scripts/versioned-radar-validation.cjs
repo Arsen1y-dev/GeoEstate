@@ -1,0 +1,49 @@
+/* Isolated fixture browser; no live writes or API calls. Uses built dist. */
+const assert=require('node:assert/strict'),fs=require('fs'),path=require('path');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const dist=process.argv[2]||path.resolve('dist');
+const base='https://versioned-radar.test/';
+const old={city:'moscow',source:'yandex',offer_id:'12345',address:'Москва, Тестовая улица, 1',rooms:2,area_total:40,floor:3,floors_total:9,actual_price:4000000,predicted_price:5000000,undervalued_pct:20,is_closed:false,snapshot_status:'observed',price_observed_at:'2026-01-01T10:00:00Z',h3_res8:'8811aa7a4bfffff',latitude:55.74,longitude:37.48,url:'https://realty.yandex.ru/offer/12345/'};
+const annotation={state:'matched',predicted_price:3500000,predicted_price_per_m2:87500,undervalued_pct:-14.2857,confidence_interval:{lower_bound:3000000,upper_bound:4000000,confidence_level_pct:68,relative_margin_pct:18.5},comparable_count:2,input_mode:'detailed',calculated_at:'2026-01-02T10:00:00Z',model_version:'a'.repeat(64),preprocessing_version:'b'.repeat(64),snapshot_version:'c'.repeat(64),calculation_id:'d'.repeat(64),feature_sha256:'e'.repeat(64)};
+(async()=>{
+ const browser=await chromium.launch({headless:true,...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
+ try{
+ for(const [width,height] of [[320,568],[1512,980]]){
+  const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'});const errors=[];const requests=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',async r=>{
+    const u=new URL(r.request().url());if(u.origin!==new URL(base).origin)return r.abort();
+    if(r.request().method()!=='GET')throw Error('Unexpected non-GET');
+    if(u.pathname==='/health')return r.fulfill({json:{status:'ok',model_loaded:true}});
+    if(u.pathname.endsWith('/offer-radar')){
+      requests.push(u.searchParams.get('include_versioned'));
+      const items=[{...old,versioned_forecast:annotation},{...old,offer_id:'12346',address:'Москва, Тестовая улица, 2',versioned_forecast:{state:'stale'}},{...old,offer_id:'12347',address:'Москва, Тестовая улица, 3',versioned_forecast:{...annotation,undervalued_pct:80}}];
+      return r.fulfill({json:{items,total_found:3,active_count:3,closed_count:0,versioned_forecasts:{state:'available',scope:'saved_forecast_shortlist',market_complete:false,basis:'legacy_saved_forecast',source_snapshot_matches:false,shortlist_count:3,matched_count:1,stale_count:2}}});
+    }
+    if(u.pathname.includes('/offer-radar/'))return r.fulfill({json:{history:[]}});
+    if(u.pathname.startsWith('/api/'))return r.fulfill({status:503,json:{}});
+    const f=path.join(dist,u.pathname==='/'?'index.html':u.pathname);if(!fs.existsSync(f))return r.fulfill({status:404});
+    const contentType=u.pathname==='/'?'text/html':({js:'application/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml',webp:'image/webp',png:'image/png'})[u.pathname.split('.').pop()]||'application/octet-stream';
+    return r.fulfill({contentType,body:fs.readFileSync(f)});
+  });
+  await page.goto(base+'?section=radar&city=moscow');
+  const first=page.locator('#radar-moscow\\:yandex\\:12345');await first.waitFor();
+  await page.getByText(/Пересчёт: 14,3% выше прогноза/).waitFor();
+  assert.equal(await page.getByText(/Пересчёт: 14,3% выше прогноза/).count(),1);
+  assert(!await page.getByText(/Пересчёт: 80/).count());
+  await page.getByText('Пересчёт устарел',{exact:true}).waitFor();
+  await page.getByText(/Это не весь рынок. Сортировка и фильтр скидки остаются по сохранённой оценке/).waitFor();
+  assert.equal(requests[0],'true');
+  await first.click();const dialog=page.getByRole('dialog',{name:'Сведения об объявлении'});
+  await dialog.getByText('Сохранена без версии модели').waitFor();
+  await dialog.getByText(/Пакетный пересчёт:/).click();
+  assert.match((await dialog.locator('.offer-quote').innerText()).replace(/\s/g,''),/4000000.*5000000/);
+  assert(await dialog.getByText('aaaaaaaaaa',{exact:true}).isVisible());
+  assert(await dialog.getByText(/Не меняет сохранённую оценку/).isVisible());
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(errors,[]);
+  console.log('PASS',width,'legacy price and ranking intact, opt-in and side-by-side candidate, stale and incoherent delta suppressed');
+  await page.close();
+ }
+ }finally{await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -52,6 +52,18 @@ class RadarObservationTests(TestCase):
         self.assertEqual(response.status_code,expected,response.text)
         return response.json()
 
+    def test_versioned_opt_in_keeps_legacy_items_and_filters(self):
+        old = self.request()
+        with patch.object(radar.versioned_radar, 'project', side_effect=lambda city, full, shown: (shown, {
+                'scope':'saved_forecast_shortlist','basis':'legacy_saved_forecast','market_complete':False,
+                'shortlist_count':len(full),'matched_count':0,'state':'unavailable'})) as project:
+            self.assertEqual(self.request(), old)
+            project.assert_not_called()
+            updated = self.request(include_versioned='true')
+            project.assert_called_once()
+            self.assertEqual(updated.pop('versioned_forecasts')['scope'], 'saved_forecast_shortlist')
+            self.assertEqual(updated, old)
+
     def test_publication_capture_recheck_and_exact_coordinates_are_independent(self):
         details={f"{item['source']}:{item['offer_id']}":item for item in self.request()['items']}
         known=details['yandex:72']
