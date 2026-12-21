@@ -33,7 +33,7 @@ def manifest():
 def cohort(n):
     return [{'city':'spb','source':'a','offer_id':str(i),'eligible':True,'property_fingerprint':prop(i),
              'feature_sha256':prop(i+10000),'captured_at':f'2026-12-{17+i%3:02d}T12:00:00+00:00',
-             'h3_block':format((1<<59)|(6<<52)|(i%100),'015x')} for i in range(n)]
+             'h3_block':format((1<<59)|(7<<52)|(i%100),'015x')} for i in range(n)]
 
 def forecasts(rows):
     return [{**r,'baseline_rub':100,'challenger_rub':91,'baseline_sha256':H,'challenger_sha256':H} for r in rows]
@@ -102,6 +102,12 @@ class ProspectiveTest(unittest.TestCase):
         with self.assertRaises(ValueError): independent_window_preflight(manifest(),rows,now=T)
         rows=cohort(2500)
         with self.assertRaises(ValueError): evaluate_predictions(manifest(),rows,forecasts(rows),{prop(0)},lambda:self.fail('label leak'),now=T)
+
+    def test_secondary_property_fingerprint_prevents_leak(self):
+        rows=cohort(2500); rows[1]['property_fingerprints']=[B]
+        with self.assertRaises(ValueError): evaluate_predictions(manifest(),rows,forecasts(rows),{B},lambda:self.fail('label leak'),now=T)
+        rows[0]['property_fingerprints']=[B]
+        with self.assertRaises(ValueError): independent_window_preflight(manifest(),rows,now=T)
 
     def test_missing_and_nonfinite_and_version(self):
         rows=cohort(2500); preds=forecasts(rows)

@@ -18,9 +18,10 @@ from typing import Literal
 import h3
 from fastapi import APIRouter, HTTPException, Query
 
-from . import analytics_snapshot
+from . import analytics_snapshot, analytics_response_cache as response_cache
 from .market_monitoring import monitoring, summarize
 from . import offer_quality as quality
+from . import market_city as city_scope
 from .market_map import BBOX, _signature
 from .radar_readonly import _events, _identity, _market_day, _rows
 from .market_city import (City, ENGELS, HISTORICAL_ONLY, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature,
@@ -33,6 +34,7 @@ router = APIRouter(prefix='/api/v1/market-analytics', tags=['Market analytics'])
 _cache = {}
 _locks = {city: Lock() for city in BBOX}
 MAX_APPEND_BYTES = 1024 * 1024
+_quality_epoch = {}
 BUCKETS = (0, 3e6, 6e6, 10e6, 20e6, 40e6, math.inf)
 FIELDS = quality.FIELDS | {'source','offer_id','area_total','is_share','latitude','longitude','first_seen_at','parsed_at',
           'last_checked_at','closed_at','is_closed','price'}
@@ -381,7 +383,7 @@ def _log_tail(path, old, new, checkpoint):
 
 def _advance(previous, logs, signature):
     old_signatures, old, saved = previous
-    if old_signatures[0] != signature[0]:
+    if old_signatures[0] != signature[0] or len(old_signatures) != len(signature) or old_signatures[-1] != signature[-1]:
         return None  # New collection: metadata and admitted offer IDs may change.
     checkpoints, tails = [], []
     for path, before, now, digest in zip(logs, old_signatures[1:], signature[1:], saved):
@@ -410,7 +412,7 @@ def _restore_snapshot(f, city, paths, signatures):
             return None
         saved = tuple(bytes.fromhex(digest) if digest is not None else None for digest in encoded_digests)
         old = tuple(tuple(sig) if sig is not None else None for sig in old)
-        if len(old) != len(paths) or len(saved) != len(paths) - 1 or old[0] != signatures[0]:
+        if len(old) != len(paths) + 1 or len(saved) != len(paths) - 1 or old[0] != signatures[0] or old[-1] != signatures[-1]:
             return None
         if analytics_snapshot.content_digest(paths[0]).hex() != csv_digest:
             return None
@@ -452,27 +454,77 @@ def _store_snapshot(f, value, paths, signatures, checkpoints):
         )
         rows = ((source, key, row.area, row.cell, row.captured, row.first, row.events, sorted(row.conflicts))
                 for (source, key), row in value.offers.items())
-        analytics_snapshot.store(f, payload, rows, lambda: signatures == tuple(_signature(path) for path in paths))
+        analytics_snapshot.store(f, payload, rows, lambda: signatures == tuple(_signature(path) for path in paths) + (_signature(_geography_path(value.city)),))
     except OSError:
         pass
 
 
 
-def _load(city):
-    require_market_city(city)
+def _geography_path(city):
+    if city == ENGELS:
+        return city_scope.ENGELS_BOUNDARY
+    from .market_districts import ROOT as DISTRICTS
+    return DISTRICTS / f'{city}.geojson'
+
+
+def _source_paths(city):
     collection = ROOT / 'processed' / city / 'enriched_listings.csv'
     logs = tuple(ROOT / folder / city / filename for folder in ('processed','raw')
                  for filename in ('price_history.jsonl','actuality_state.jsonl'))
-    paths = (collection, *logs)
+    return (collection, *logs)
+
+
+def _release_paths():
+    # Static code dependencies, not data. Paths resolved from the actual loaded modules.
+    import ml_service.price_features as price_features
+    import parser.schema as parser_schema
+    import pipeline.engels_live.registry as registry
+    base = Path(__file__).parent
+    return tuple(base / f'{name}.py' for name in (
+        'market_analytics','market_monitoring','analytics_response_cache','analytics_snapshot',
+        'offer_quality','market_city','market_districts','market_map','radar_readonly','valuation_catalog',
+    )) + (Path(price_features.__file__), Path(parser_schema.__file__), Path(registry.__file__))
+
+
+# Bind fingerprint to the code that is loaded at process startup. A source
+# replacement requires a service reload, not merely a cache invalidation.
+_RELEASE_PATHS = _release_paths()
+_RELEASE_EPOCH = response_cache.code_epoch(_RELEASE_PATHS)
+
+
+def _response_fingerprint(city, period, observation_scope):
+    try:
+        if _RELEASE_EPOCH is None or tuple(response_cache.signature(p) for p in _RELEASE_PATHS) != _RELEASE_EPOCH[1]:
+            return None
+        cities = (ENGELS,) if city == ENGELS else LEGACY_CITIES
+        today = datetime.now(timezone.utc).isoformat()
+        paths = tuple(p for key in cities for p in (*_source_paths(key), _geography_path(key)))
+        if not (city == ENGELS and observation_scope == 'historical_only'):
+            paths += (ROOT / 'monitoring' / 'runs.jsonl',)
+        return response_cache.source_token(paths, (
+            _RELEASE_EPOCH[0], quality.VERSION, h3.__version__, str(ROOT.resolve()),
+            city, period, observation_scope, city_scope.engels_enabled(),
+            tuple((_market_day(today, key).isoformat()) for key in cities),
+        ))
+    except (OSError, ValueError):
+        return None
+
+
+def _load(city):
+    require_market_city(city)
+    paths = _source_paths(city)
+    collection, logs = paths[0], paths[1:]
     def source_signature():
-        sig = tuple(_signature(path) for path in paths)
-        return sig + (boundary_signature(),) if city == ENGELS else sig
+        return tuple(_signature(path) for path in paths) + (_signature(_geography_path(city)),)
     with _locks[city]:
         for _attempt in range(2):
             try:
                 signature = source_signature()
                 if signature[0] is None:
                     return None
+                if city != ENGELS and _quality_epoch.get(city) != signature[-1]:
+                    quality.district_index.cache_clear()
+                    _quality_epoch[city] = signature[-1]
                 previous = _cache.get(city)
                 if previous and previous[0] == signature:
                     return previous[1]
@@ -508,6 +560,20 @@ def _load(city):
 @router.get('')
 def market_analytics(city: City, period: int = Query(30, ge=7, le=90),
                      observation_scope: Literal['live', 'historical_only'] | None = None):
+    require_market_city(city)  # cache must never bypass the Engels feature gate
+    location = response_cache.location(ROOT, city, period, observation_scope)
+    def cacheable(payload):
+        # If an on-disk city failed to load, its transient unavailable state
+        # is deliberately not retained, even in an otherwise valid response.
+        return all(row.get('available') or not _source_paths(row['city'])[0].is_file()
+                   for row in payload['cities'])
+    return response_cache.exact_response(location,
+        lambda: _response_fingerprint(city, period, observation_scope),
+        lambda: _calculate_market_analytics(city, period, observation_scope), cacheable)
+
+
+def _calculate_market_analytics(city, period, observation_scope):
+
     # Preserve the three-city comparison and its period exactly; Engels gets
     # only its own dated observations, never a Saratov window or surrogate.
     indexes = {key: _load(key) for key in ((ENGELS,) if city == ENGELS else LEGACY_CITIES)}

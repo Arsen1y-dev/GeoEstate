@@ -1,3 +1,4 @@
+import { verifiedForecast, forecastDeltaLabel, forecastFallback } from "../utils/versionedRadar";
 import { availabilityLabel, availabilityRank, groupOffers, type GroupedOffer } from '../utils/availability';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Heart, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
@@ -101,7 +102,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
     const controller = new AbortController();
     const timeout = window.setTimeout(() => { controller.abort(); setStatus('error'); }, 28000);
     setStatus('loading'); setData(undefined);
-    void fetchOfferRadar(selectedCity, discount, controller.signal).then(result => {
+    void fetchOfferRadar(selectedCity, discount, controller.signal, true).then(result => {
       if (controller.signal.aborted) return;
       lastReady.current = scope;
       const unique = new Map<string, RadarOffer>();
@@ -203,6 +204,7 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
   </>;
   const modelDifference = (item: RadarOffer) => <>
     <strong>{formatDecimal(item.undervalued_pct)}%</strong>
+    {data?.versioned_forecasts?.state!=='unavailable' && item.versioned_forecast && (verifiedForecast(item) ? <small title="Пакетный прогноз, сверенный при загрузке">Пересчёт: {forecastDeltaLabel(verifiedForecast(item)!.undervalued_pct)}</small> : <small>{forecastFallback(item)}</small>)}
     {requiresListingReview(item) && <small className="offer-review-text">Требует проверки</small>}
   </>;
   const recheck = (item: RadarOffer) => radarTimestampLabel(item.last_recheck_at, selectedCity) ?? 'Нет записи';
@@ -254,6 +256,13 @@ export function AnomaliesRadar({ selectedCity, visible, onEvaluateAnomaly, onSho
     {status === 'loading' ? <p className="offer-state" role="status">Загружаем объявления…</p> : status === 'error' ? <div className="offer-state"><p role="alert">Не удалось обновить список. Проверьте соединение.</p>
         {compact && <button type="button" className="control-button radar-retry" onClick={() => setReload(value => value + 1)}>Повторить</button>}</div>
       : <section aria-label="Предложения" className="offer-results">
+        {data?.versioned_forecasts && <div className="offer-muted" role="status">
+          {data.versioned_forecasts.state==='unavailable' ? 'Показаны сохранённые оценки без версии модели. Пакетный пересчёт пока недоступен.' : <>
+            Пакетный пересчёт сверён: {formatNum(data.versioned_forecasts.matched_count)} из {formatNum(data.versioned_forecasts.shortlist_count)} карточек сохранённой выборки.
+            {!data.versioned_forecasts.source_snapshot_matches && ' Исходная выборка изменилась; показаны только совпавшие карточки.'}
+            {' '}Это не весь рынок. Сортировка и фильтр скидки остаются по сохранённой оценке.
+          </>}
+        </div>}
         <div className="offer-results-head"><p><strong>{formatNum(matching.length)}</strong> по фильтрам{matching.length!==grouped.length && ` · Карточек: ${formatNum(grouped.length)}`}</p>
           <p className="radar-freshness">Последняя запись в выгрузке: {radarTimestampLabel(data?.observed_at, selectedCity) ?? 'дата неизвестна'}</p></div>
         {exclusions > 0 && <details className="offer-exclusions">

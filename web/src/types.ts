@@ -366,7 +366,16 @@ export interface MarketAreaResult {
   observed_at?: string | null;
 }
 
+export type VersionedRadarForecast = {state:'stale'|'missing'|'ineligible'} | {
+  state:'matched'; predicted_price:number; predicted_price_per_m2:number; undervalued_pct:number; calculated_at:string;
+  model_version:string; preprocessing_version:string; snapshot_version:string; calculation_id:string; feature_sha256:string;
+  confidence_interval:PredictionResult['confidence_interval']; comparable_count:number; input_mode:'quick'|'detailed';
+};
+export type VersionedRadarSummary = {scope:'saved_forecast_shortlist'; basis:'legacy_saved_forecast'; market_complete:false;
+  state:'available'|'stale'|'unavailable'; source_snapshot_matches:boolean; captured_at?:string;
+  batch_source_count?:number; batch_recalculated?:number; shortlist_count?:number; matched_count?:number; stale_count?:number; missing_count?:number; ineligible_count?:number;};
 export interface RadarOffer extends AnomalyItem, AvailabilityFields {
+  versioned_forecast?: VersionedRadarForecast;
   valuation_fields?: Partial<ApartmentInput>;
   published_on?: string | null;
   publication_precision?: 'reported' | 'reconstructed' | null;
@@ -379,6 +388,7 @@ export interface RadarOffer extends AnomalyItem, AvailabilityFields {
 }
 
 export interface OfferRadarResult {
+  versioned_forecasts?: VersionedRadarSummary;
   items: RadarOffer[];
   total_found: number;
   active_count: number;

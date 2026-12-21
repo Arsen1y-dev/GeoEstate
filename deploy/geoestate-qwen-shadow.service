@@ -1,0 +1,32 @@
+[Unit]
+Description=GeoEstate local Qwen private shadow advisory (one attempt per day)
+After=geoestate-qwen-local.service
+ConditionPathExists=/etc/geoestate-qwen-shadow.env
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/geoestate-qwen-shadow.env
+ExecStart=/usr/bin/python3 -B /opt/geoestate-qwen-shadow/qwen_shadow_worker.py
+UMask=0077
+StateDirectory=geoestate-qwen-shadow
+StateDirectoryMode=0700
+Nice=15
+CPUWeight=10
+MemoryMax=128M
+TasksMax=12
+TimeoutStartSec=220
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadOnlyPaths=/opt/geoestate/data /opt/geoestate-qwen-shadow
+ReadWritePaths=/var/lib/geoestate-qwen-shadow
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost

@@ -39,3 +39,5 @@ node web/scripts/valuation-intent-validation.cjs
 node web/scripts/favorite-review-validation.cjs
 
 node web/scripts/engels-market-validation.cjs
+
+node web/scripts/versioned-radar-validation.cjs "$PWD/web/dist"

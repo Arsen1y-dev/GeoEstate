@@ -12,7 +12,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 MAX_BYTES = 96 * 1024 * 1024
-SCHEMA = 'GeoEstate/analytics/v2'
+SCHEMA = 'GeoEstate/analytics/v3'
 CHUNK_ROWS = 1024
 MAX_LINE_BYTES = 4 * 1024 * 1024
 
@@ -20,8 +20,10 @@ MAX_LINE_BYTES = 4 * 1024 * 1024
 @lru_cache(maxsize=1)
 def algorithm():
     digest = hashlib.sha256(f'{SCHEMA}/{version("h3")}'.encode())
-    for module in ('analytics_snapshot', 'offer_quality', 'market_analytics', 'market_map', 'radar_readonly', 'valuation_catalog'):
-        digest.update(content_digest(Path(__file__).with_name(module + '.py')))
+    from .market_analytics import _RELEASE_EPOCH
+    if _RELEASE_EPOCH is None:
+        raise OSError('Analytics release fingerprint unavailable')
+    digest.update(_RELEASE_EPOCH[0].encode())
     return digest.hexdigest()
 
 

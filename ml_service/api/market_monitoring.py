@@ -93,7 +93,7 @@ def monitoring(path: Path):
     global _cached
     try:
         stat = path.stat()
-        signature = (str(path),stat.st_ino,stat.st_size, stat.st_mtime_ns)
+        signature = (str(path),stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)
         with _lock:
             if _cached and _cached[0] == signature:
                 return _cached[1]
