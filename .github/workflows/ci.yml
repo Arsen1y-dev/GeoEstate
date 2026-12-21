@@ -97,6 +97,7 @@ jobs:
           pipeline.engels_live.test_yandex_pilot
           pipeline.engels_live.test_release_check
           pipeline.engels_live.test_routing
+          pipeline.engels_live.test_diagnostics
   parser:
     name: Parser offline fixtures
     runs-on: ubuntu-24.04
