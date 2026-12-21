@@ -6,7 +6,6 @@ ConditionPathExists=/etc/geoestate-qwen-shadow.env
 [Service]
 Type=oneshot
 User=root
-SupplementaryGroups=2000
 EnvironmentFile=/etc/geoestate-qwen-shadow.env
 ExecStart=/usr/bin/python3 -B /opt/geoestate-qwen-shadow/qwen_shadow_worker.py
 UMask=0077
