@@ -89,7 +89,11 @@ class Infrastructure(unittest.TestCase):
             self.assertFalse(read(NOW-timedelta(hours=2))['airflow']['stale'])
             old=read(NOW-timedelta(hours=3))
             self.assertFalse(old['stale'])
-            self.assertTrue(old['airflow']['stale'])
+            self.assertFalse(old['airflow']['stale'])
+            self.assertTrue(old['airflow']['historical'])
+            self.assertEqual(old['airflow']['age_seconds'],10800)
+            overdue=read(NOW-timedelta(days=1))
+            self.assertTrue(overdue['airflow']['overdue'])
             self.assertEqual(old['airflow']['window_hours'],24)
             self.assertEqual(old['airflow']['cities']['engels']['accepted_cards'],3)
             future=read(NOW+timedelta(seconds=1))
@@ -99,6 +103,18 @@ class Infrastructure(unittest.TestCase):
             missing=read(NOW,NOW-timedelta(seconds=1))
             self.assertTrue(missing['airflow']['stale'])
             self.assertIsNone(missing['airflow']['quality_checked_at'])
+
+    def test_daily_airflow_grace_and_manual_report(self):
+        from operator_panel.state import _airflow_schedule
+        old=datetime(2026,12,21,15,34,tzinfo=timezone.utc)
+        deadline=datetime(2026,12,21,23,40,tzinfo=timezone.utc)
+        waiting=_airflow_schedule(deadline-timedelta(seconds=1),old)
+        self.assertTrue(waiting['historical']);self.assertFalse(waiting['overdue'])
+        self.assertEqual(waiting['next_deadline_at'],deadline.isoformat())
+        self.assertTrue(_airflow_schedule(deadline,old)['overdue'])
+        updated=datetime(2026,12,21,23,21,tzinfo=timezone.utc)
+        self.assertFalse(_airflow_schedule(deadline,updated)['overdue'])
+        self.assertTrue(_airflow_schedule(deadline,None)['overdue'])
 
 class Admin(unittest.TestCase):
     def test_session_timeout_logout_and_limit(self):

@@ -10,12 +10,15 @@ import shutil
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 CITY_IDS = ("moscow", "spb", "saratov", "engels")
 CYCLE_LATE = timedelta(minutes=30)
 # Airflow runs its bounded 24-hour quality audit daily; not a current queue reading.
-AIRFLOW_SNAPSHOT_LATE = timedelta(hours=2)
+AIRFLOW_HISTORICAL_AFTER = timedelta(hours=2)
+AIRFLOW_REPORT_ZONE = ZoneInfo("Europe/Saratov")
+AIRFLOW_REPORT_GRACE = timedelta(minutes=20)
 BLOCK_WINDOW = timedelta(hours=24)
 JOURNAL_BYTES = 1024 * 1024
 JOURNAL_LINES = 512
@@ -318,11 +321,27 @@ def _release(path, now):
     return {"observed_at": iso(at) if any(values.values()) else None, **values}
 
 
+def _airflow_schedule(now, checked):
+    """Daily 03:20 Saratov DAG; age and missed deadline are separate facts."""
+    local = now.astimezone(AIRFLOW_REPORT_ZONE)
+    scheduled = local.replace(hour=3, minute=20, second=0, microsecond=0)
+    # While the current 03:20 run is in its grace period, require yesterday's.
+    required = scheduled if local >= scheduled + AIRFLOW_REPORT_GRACE else scheduled - timedelta(days=1)
+    next_deadline = (required + timedelta(days=1) + AIRFLOW_REPORT_GRACE).astimezone(timezone.utc)
+    overdue = checked is None or checked < required
+    return {"stale": overdue, "overdue": overdue,
+            "historical": checked is None or now-checked > AIRFLOW_HISTORICAL_AFTER,
+            "age_seconds": int((now-checked).total_seconds()) if checked is not None else None,
+            "expected_interval_hours": 24, "expected_local_time": "03:20 Саратов",
+            "required_since": iso(required.astimezone(timezone.utc)),
+            "next_deadline_at": iso(next_deadline)}
+
+
 def _ops_facts(path, now):
     data = _json(_bounded(path, MARKER_BYTES)[0])
     at = timestamp(data.get("observed_at"))
     if at is None or at > now:
-        return {"observed_at": None, "stale": True, "services": {}, "airflow": {"status": "unknown", "stale": True}, "tls": {}}
+        return {"observed_at": None, "stale": True, "services": {}, "airflow": {"status": "unknown", **_airflow_schedule(now,None)}, "tls": {}}
     services = {}
     for key in ("monitoring", "api", "clickhouse", "airflow", "qwen"):
         row = data.get("services", {}).get(key) if isinstance(data.get("services"), dict) else None
@@ -334,7 +353,6 @@ def _ops_facts(path, now):
     checked = timestamp(a.get("quality_checked_at"))
     generated = timestamp(a.get("generated_at"))
     valid = checked is not None and generated is not None and checked <= generated <= now
-    stale = not valid or now - checked > AIRFLOW_SNAPSHOT_LATE
     cities = {}
     for key in CITY_IDS:
         row = a.get("cities", {}).get(key) if isinstance(a.get("cities"), dict) else None
@@ -343,7 +361,7 @@ def _ops_facts(path, now):
         cities[key] = {"quality": quality if quality in ("ok", "unhealthy", "error") else "unknown",
                        **fields(row,"accepted_cards","confirmed_rechecks","unknown_rechecks")}
     airflow = {"generated_at": iso(generated) if valid else None, "quality_checked_at": iso(checked) if valid else None,
-               "stale": stale,
+               **_airflow_schedule(now,checked if valid else None),
                "window_hours": count(a.get("window_hours")) if valid else None,
                "status": a.get("status") if valid and a.get("status") in ("ok", "degraded", "unknown") else "unknown",
                "cities": cities}
