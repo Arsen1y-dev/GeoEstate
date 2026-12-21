@@ -107,21 +107,21 @@ export function RadarOfferDetail({ item, city, saved, onClose, onToggleSaved, on
     onClick={event => { if (event.target === event.currentTarget) { const frame = event.currentTarget.getBoundingClientRect();
       if (event.clientX < frame.left || event.clientX > frame.right || event.clientY < frame.top || event.clientY > frame.bottom) onClose(); } }}>
     <header className="offer-header">
-      <div><h2>{item.address}</h2><p>{item.rooms === 0 ? 'Студия' : `${item.rooms} комн.`} · {formatDecimal(item.area_total)} м²{item.floor ? ` · этаж ${item.floor}${item.floors_total ? ` из ${item.floors_total}` : ''}` : ''} <span className="whitespace-nowrap">· {platform}</span></p></div>
+      <div><h2>{item.address}</h2><p>{item.rooms === 0 ? 'Студия' : item.rooms == null ? 'Комнаты не указаны' : `${item.rooms} комн.`} · {item.observed_fields && item.observed_area==null?"Площадь не указана":formatDecimal(item.area_total)+" м²"}{item.floor ? ` · этаж ${item.floor}${item.floors_total ? ` из ${item.floors_total}` : ''}` : ''} <span className="whitespace-nowrap">· {platform}</span></p></div>
       <button type="button" className="theme-control" aria-label="Закрыть сведения об объявлении" onClick={onClose}><X size={20} aria-hidden="true" /></button>
     </header>
     <div className="offer-sheet-main">
       <div className="offer-quote">
         <div><p>Цена продавца</p><strong>{formatRub(item.actual_price)}</strong></div>
-        <div><p>Оценка из радара</p><span>{formatRub(item.predicted_price)}</span><small className="offer-muted">Сохранена без версии модели</small></div>
+        <div><p>Оценка из радара</p><span>{formatRub(item.predicted_price)}</span><small className="offer-muted">{item.forecast_basis==='versioned' ? 'Проверенная версия модели' : 'Сохранена без версии модели'}</small></div>
       </div>
-      <p className="offer-difference"><strong>{formatDecimal(item.undervalued_pct)}% ниже оценки модели</strong>{typeof item.price_drop_pct === 'number' && item.price_drop_pct > 0 && <span>· цена снижена на {formatDecimal(item.price_drop_pct)}%</span>}</p>
+      <p className="offer-difference"><strong>{forecastDeltaLabel(item.undervalued_pct)}{item.forecast_basis==='historical_unverified'?' (историческая оценка)':''}</strong>{typeof item.price_drop_pct === 'number' && item.price_drop_pct > 0 && <span>· цена снижена на {formatDecimal(item.price_drop_pct)}%</span>}</p>
       {versioned ? <details className="offer-exclusions">
         <summary>Пакетный пересчёт: {formatRub(versioned.predicted_price)} · {forecastDeltaLabel(versioned.undervalued_pct)}</summary>
-        <p>Сверено при загрузке с параметрами объявления и текущими версиями модели, обработки и выгрузки. Не меняет сохранённую оценку, цену продавца или историю.</p>
+        <p>Сверено при загрузке с параметрами объявления и текущими версиями модели, обработки и выгрузки. Сохранённая прежняя оценка и история не изменяются.</p>
         <dl><div><dt>Прогноз</dt><dd>{formatRub(versioned.predicted_price)}</dd></div><div><dt>Диапазон</dt><dd>{formatRub(versioned.confidence_interval.lower_bound)} – {formatRub(versioned.confidence_interval.upper_bound)}</dd></div>
           <div><dt>Модель</dt><dd title={versioned.model_version}>{versioned.model_version.slice(0,10)}</dd></div><div><dt>Расчёт</dt><dd title={versioned.calculation_id}>{versioned.calculation_id.slice(0,10)}</dd></div><div><dt>Дата пересчёта</dt><dd>{radarTimestampLabel(versioned.calculated_at,actualCity)??'—'}</dd></div></dl>
-        <p className="offer-muted">Это прогноз цены предложения, а не сделки. Кнопка сравнения выполнит новый расчёт по текущим параметрам.</p>
+        <p className="offer-muted">{item.legacy_saved_estimate && <>Историческая оценка: {formatRub(item.legacy_saved_estimate.predicted_price)}. </>}Это прогноз цены предложения, а не сделки. Кнопка сравнения выполнит новый расчёт по текущим параметрам.</p>
       </details> : <p className="offer-muted">{item.versioned_forecast ? forecastFallback(item) : 'Версионированный пересчёт не предоставлен.'} Используется сохранённая оценка.</p>}
       <p className="offer-muted offer-status">{status}</p>
       <div className="offer-actions">

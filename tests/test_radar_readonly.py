@@ -33,9 +33,9 @@ class RadarObservationTests(TestCase):
             writer.writerows([('source','offer_id','city','address','rooms','area_total','price','predicted_price','url','is_closed','first_seen_at','last_checked_at'),good,another,no_initial])
         with (self.processed / 'enriched_listings.csv').open('w', newline='') as file:
             writer=csv.writer(file)
-            writer.writerows([('source','offer_id','address','price','is_closed','first_seen_at','last_checked_at','parsed_at','publication_date','latitude','longitude'),
-                              ('yandex','72',good[3],7e6,0,self.initial,self.initial,self.initial,'2 ноября',55.74,37.48),
-                              ('avito','72',another[3],6e6,0,self.initial,self.initial,self.initial,'сегодня','',''),
+            writer.writerows([('source','offer_id','address','price','is_closed','first_seen_at','last_checked_at','parsed_at','publication_date','latitude','longitude','rooms','area_total','floor','floors_total'),
+                              ('yandex','72',good[3],7e6,0,self.initial,self.initial,self.initial,'2 ноября',55.74,37.48,2,45,3,9),
+                              ('avito','72',another[3],6e6,0,self.initial,self.initial,self.initial,'сегодня','','',0,35,'',''),
                               ('yandex','73',no_initial[3],9e6,0,'','2026-12-10T00:00:00Z','','2026-11-05','','')])
         fixture=FastAPI()
         fixture.include_router(radar.router)
@@ -62,7 +62,9 @@ class RadarObservationTests(TestCase):
             updated = self.request(include_versioned='true')
             project.assert_called_once()
             self.assertEqual(updated.pop('versioned_forecasts')['scope'], 'saved_forecast_shortlist')
-            self.assertEqual(updated, old)
+            # Legacy route stays untouched; display route labels historical estimates.
+            self.assertEqual([{k:v for k,v in row.items() if k not in ('forecast_basis','legacy_saved_estimate')} for row in updated['items']], old['items'])
+            self.assertTrue(all(row['forecast_basis']=='historical_unverified' for row in updated['items']))
 
     def test_publication_capture_recheck_and_exact_coordinates_are_independent(self):
         details={f"{item['source']}:{item['offer_id']}":item for item in self.request()['items']}
@@ -135,3 +137,52 @@ class RadarObservationTests(TestCase):
         [conflict] = self.request('/observations', offers=['yandex:72'])['items']
         self.assertEqual((conflict['status'], conflict['status_observed_at']), ('unknown', None))
         self.assertEqual(conflict['price_observed_at'], self.initial)
+
+    def test_six_audit_regressions_do_not_copy_forecast_imputations(self):
+        names = ('Авиационная, 77','Мичуринский проспект, 29','Дыбенко, 22К5',
+                 'Тихоокеанская, 1к1','Международная, 9','Больничный проезд, 7')
+        # Forecast contains model inputs; actual source values are missing.
+        forecast = radar.FORECASTS/'undervalued_anomalies_moscow.csv'
+        catalog = self.processed/'enriched_listings.csv'
+        ts = self.initial
+        cases = [(2,25,18,2,25,''),(2,8,12,2,'',12),(1,3,9,'',3,9),
+                 (1,4,9,'',4,9),(2,4,10,2,4,''),(2,6,10,2,6,'')]
+        with forecast.open('w',newline='') as f, catalog.open('w',newline='') as c:
+            fw,cw=csv.writer(f),csv.writer(c)
+            fw.writerow(('source','offer_id','city','address','rooms','area_total','floor','floors_total','price','predicted_price','url','is_closed','first_seen_at','last_checked_at'))
+            cw.writerow(('source','offer_id','address','price','is_closed','parsed_at','last_checked_at','latitude','longitude','rooms','area_total','floor','floors_total'))
+            for n,(name,case) in enumerate(zip(names,cases),100):
+                r,f,t,actual_r,actual_f,actual_t=case
+                fw.writerow(('yandex',n,'moscow',name,r,45,f,t,7e6,15e6,f'https://realty.yandex.ru/offer/{n}',int(n==105),ts,ts))
+                cw.writerow(('yandex',n,name,7e6,int(n==105),ts,ts,55.74,37.48,actual_r,45,actual_f,actual_t))
+        result=self.request(min_undervalued_pct=0)
+        rows={int(row['offer_id']):row for row in result['items']}
+        self.assertEqual(len(rows),6)
+        for n,case in enumerate(cases,100):
+            for field,value in zip(('rooms','floor','floors_total'),case[3:]):
+                self.assertEqual(rows[n][field],value if value!='' else None,(n,field))
+        self.assertEqual(rows[100]['floor'],25)
+        self.assertIsNone(rows[100]['floors_total'])
+        self.assertEqual(rows[105]['availability'],'withdrawn')
+        self.assertEqual(result['active_count'],0)
+        self.assertEqual(result['availability_counts']['withdrawn'],1)
+        self.assertEqual(result['availability_counts']['unchecked'],5)
+
+    def test_versioned_filter_uses_same_price_as_display(self):
+        old=self.request(min_undervalued_pct=15)
+        def project(city, full, shown):
+            items=[]
+            for row in shown:
+                if row['source']=='yandex' and row['offer_id']=='72':
+                    row=dict(row,versioned_forecast={'state':'matched','predicted_price':7e6,'undervalued_pct':0.})
+                items.append(row)
+            return items, {}
+        with patch.object(radar.versioned_radar,'project',side_effect=project):
+            actual=self.request(include_versioned=True,min_undervalued_pct=15)
+            self.assertNotIn(('yandex','72'),[(x['source'],x['offer_id']) for x in actual['items']])
+            all_items=self.request(include_versioned=True,min_undervalued_pct=0)
+        match=next(x for x in all_items['items'] if (x['source'],x['offer_id'])==('yandex','72'))
+        self.assertEqual(match['predicted_price'],7e6)
+        self.assertEqual(match['undervalued_pct'],0)
+        self.assertEqual(match['legacy_saved_estimate']['predicted_price'],15e6)
+        self.assertEqual(self.request(min_undervalued_pct=15),old)

@@ -208,3 +208,13 @@ def project(city, source_rows, shown_rows, root=None, versions:Callable|None=Non
                 shortlist_count=len(source_rows),matched_count=coverage.get('matched',0),stale_count=coverage.get('stale',0),
                 missing_count=coverage.get('missing',0),ineligible_count=coverage.get('ineligible',0))
     return projected,meta
+
+
+def serving_estimate(row):
+    """Expose the one applicable price/discount, preserving the historical quote."""
+    old = {'predicted_price': row['predicted_price'], 'undervalued_pct': row['undervalued_pct']}
+    versioned = row.get('versioned_forecast') or {}
+    if versioned.get('state') != 'matched':
+        return dict(row, forecast_basis='historical_unverified', legacy_saved_estimate=old)
+    return dict(row, forecast_basis='versioned', legacy_saved_estimate=old,
+                predicted_price=versioned['predicted_price'], undervalued_pct=versioned['undervalued_pct'])

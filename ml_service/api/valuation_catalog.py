@@ -324,10 +324,14 @@ class Catalog:
                 old = self.by_id.get(key)
                 if old is not None and time < _timestamp(old.observed_at):
                     continue
+                floor = _number(row.get('floor'), 1, 100, True)
+                floors = _number(row.get('floors_total'), 1, 100, True)
+                if floor is not None and floors is not None and floor > floors:
+                    floor = floors = None
                 self.by_id[key] = Record(key[1], key[0], address, href, state, stamp.isoformat() if stamp else None, price, y, x,
                     _number(row.get('rooms'), 0, 10, True), _number(row.get('area_total'), 10, 500),
-                    _number(row.get('floor'), 1, 100, True), _number(row.get('building_year'), 1850, 2030, True),
-                    _number(row.get('floors_total'), 1, 100, True), HOUSE_TYPES.get(str(row.get('building_type') or '').lower()),
+                    floor, _number(row.get('building_year'), 1850, 2030, True),
+                    floors, HOUSE_TYPES.get(str(row.get('building_type') or '').lower()),
                     str(row.get('is_share') or '').lower() in YES, engels_house,
                     quality.review_reason(city or path.parent.name, row, price, _number(row.get('area_total'), 10, 500)),
                     checked.isoformat() if checked else None,

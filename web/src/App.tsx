@@ -1,4 +1,5 @@
 import { valuationFields } from './utils/availability';
+import { verifiedForecast } from './utils/versionedRadar';
 import React, { Suspense, lazy } from 'react';
 import type { MarketListingTarget, RadarOffer, ValuationPrefill } from './types';
 import { isRadarOffer, mapCoordinates, offerKey } from './utils/radar';
@@ -43,16 +44,20 @@ const TabSkeleton: React.FC = () => (
 
 function valuationFromOffer(item: RadarOffer, city: string): ValuationPrefill {
   const coords = mapCoordinates(item, city);
+  const forecast = item.forecast_basis==='versioned' ? verifiedForecast(item) : undefined;
   return {
     city: item.city || city,
     listingPrice: item.actual_price,
     listingReference: { offerId: item.offer_id, source: item.source, availability: item.availability, checked_at: item.last_recheck_at, status_observed_at: item.status_observed_at, observedAt: item.price_observed_at ?? item.last_recheck_at ?? item.snapshot_at,
       status: item.is_closed ? 'withdrawn' : item.snapshot_status === 'unknown' ? 'unknown' : 'observed' },
-    ...valuationFields(item.valuation_fields), rooms: item.rooms, area_total: item.area_total, floor: item.floor ?? valuationFields(item.valuation_fields).floor, floors_total: item.floors_total ?? valuationFields(item.valuation_fields).floors_total,
+    ...valuationFields(item.valuation_fields), rooms: item.rooms ?? -1, area_total: item.observed_fields && item.observed_area==null ? 0 : item.area_total, floor: item.floor ?? valuationFields(item.valuation_fields).floor, floors_total: item.floors_total ?? valuationFields(item.valuation_fields).floors_total,
     locationLabel: item.address || undefined,
     ...(coords ? { latitude: coords[0], longitude: coords[1] } : {}),
     radarEstimate: { city: item.city || city, source: item.source, offerId: item.offer_id,
-      predictedPrice: item.predicted_price, askingPrice: item.actual_price },
+      predictedPrice: item.predicted_price, askingPrice: item.actual_price,
+      forecastBasis:forecast?'versioned':'historical_unverified', modelVersion:forecast?.model_version,
+      calculationId:forecast?.calculation_id, forecastRange:forecast?.confidence_interval, calculatedAt:forecast?.calculated_at, comparableCount:forecast?.comparable_count,
+      historicalPrice:item.legacy_saved_estimate?.predicted_price },
   };
 }
 

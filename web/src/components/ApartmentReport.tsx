@@ -53,18 +53,18 @@ function snapshot({ city, cityLabel, label, result, radarEstimate, previousRadar
   const current = prediction?.predicted_price ?? radar?.predictedPrice;
   if (!money(current)) return null;
   const details = prediction ? result?.input : input;
-  const interval = prediction?.confidence_interval;
+  const interval = prediction?.confidence_interval ?? radar?.forecastRange;
   const range = interval && Number.isFinite(interval.lower_bound) && interval.lower_bound >= 0 && money(interval.upper_bound)
     && interval.lower_bound <= current && current <= interval.upper_bound
     ? presentationPrice(current, interval.lower_bound, interval.upper_bound) : undefined;
   const previous = prediction && previousRadar?.city === city && money(previousRadar.predictedPrice)
-    ? formatRub(previousRadar.predictedPrice) : undefined;
+    ? formatRub(previousRadar.predictedPrice) : radar?.historicalPrice!=null && radar.historicalPrice!==current && money(radar.historicalPrice) ? formatRub(radar.historicalPrice) : undefined;
   return {
     ...reportLocation(prediction ? result!.label : label, cityLabel),
     headline: prediction ? 'Прогноз модели' : 'Оценка из радара',
     forecast: prediction ? `≈ ${formatRub(range?.price ?? presentationPrice(current, current, current).price)}` : formatRub(current),
-    calculatedAt: prediction ? observationDate(result?.savedAt) : null,
-    version: prediction?.model_version?.slice(0,10), calculation: prediction?.calculation_id?.slice(0,10),
+    calculatedAt: prediction ? observationDate(result?.savedAt) : observationDate(radar?.calculatedAt),
+    version: (prediction?.model_version ?? radar?.modelVersion)?.slice(0,10), calculation: (prediction?.calculation_id ?? radar?.calculationId)?.slice(0,10),
     availabilityLabel: result?.listingReference?availabilityLabel(result.listingReference):null,
     asking: money(price) ? formatRub(price) : undefined,
     priceLabel,
