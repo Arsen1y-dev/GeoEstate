@@ -71,6 +71,8 @@ jobs:
           python -m unittest -v
           tests.test_offer_quality tests.test_valuation_fields tests.test_stage3_analytics
           tests.test_ops_stage4 tests.test_release_validation
+      - name: Static release and rollback fixtures
+        run: python -m unittest discover -s deploy/release -p test_publish_frontend.py -v
       - name: Versioned radar batch fixtures
         run: python -m unittest discover -s deploy/valuation -p test_batch_verified.py -v
       - name: Airflow data-quality and reporting fixtures
