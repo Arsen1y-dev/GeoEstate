@@ -22,7 +22,7 @@ CITIES = frozenset({'moscow', 'spb', 'saratov', 'engels'})
 CLASSES = frozenset({'whole', 'share', 'room', 'auction', 'unknown'})
 HASH = re.compile(r'^[0-9a-f]{64}$')
 TTL = timedelta(hours=24)
-H3_RESOLUTION = {'moscow': 6, 'spb': 6, 'saratov': 9, 'engels': 9}
+H3_RESOLUTION = {'moscow': 7, 'spb': 7, 'saratov': 9, 'engels': 9}
 
 
 def instant(s):
@@ -204,11 +204,21 @@ def valid_block(cell, city):
     return ((index >> 59) & 15) == 1 and resolution == H3_RESOLUTION[city]
 
 
+def property_fingerprints(row):
+    fp = row.get('property_fingerprint')
+    extra = row.get('property_fingerprints',[])
+    if not isinstance(extra,list) or not all(isinstance(s,str) and HASH.fullmatch(s) for s in [fp,*extra]):
+        raise ValueError('invalid property fingerprint set')
+    return set([fp,*extra])
+
+
 def independent_window_preflight(manifest, cohort, *, now=None):
     """No target prices read. This function requires only label-free cohort metadata."""
     now = now or datetime.now(timezone.utc)
     if manifest.get('city') not in CITIES:
         raise ValueError('explicit valid city is required')
+    if manifest.get('h3_resolution',H3_RESOLUTION[manifest['city']]) != H3_RESOLUTION[manifest['city']]:
+        raise ValueError('obsolete H3 coverage definition')
     start, end = instant(manifest.get('start')), instant(manifest.get('end_exclusive'))
     frozen, trained = instant(manifest.get('frozen_at')), instant(manifest.get('training_cutoff'))
     if not all((start, end, frozen, trained)) or not trained <= frozen < start < end <= now:
@@ -225,11 +235,13 @@ def independent_window_preflight(manifest, cohort, *, now=None):
     for row in cohort:
         k = listing_key(row)
         ts = instant(row.get('captured_at'))
-        fp = str(row.get('property_fingerprint') or '')
+        fps = property_fingerprints(row)
+        if manifest.get('scope_geometry_sha256') and row.get('scope_geometry_sha256') != manifest['scope_geometry_sha256']:
+            raise ValueError('scope geometry differs from frozen coverage definition')
         if row.get('price') is not None or row.get('actual_price') is not None:
             raise ValueError('label found in blind cohort')
         if (row.get('city') != manifest['city'] or not ts or not start <= ts < end or
-                not k or not HASH.fullmatch(fp) or not HASH.fullmatch(str(row.get('feature_sha256') or '')) or not valid_block(row.get('h3_block'),manifest['city'])):
+                not k or not fps or not HASH.fullmatch(str(row.get('feature_sha256') or '')) or not valid_block(row.get('h3_block'),manifest['city'])):
             raise ValueError('identity, region, time, fingerprint, or block coverage invalid')
         if k in seen_keys:
             raise ValueError('duplicated listing in independent cohort')
@@ -243,7 +255,7 @@ def independent_window_preflight(manifest, cohort, *, now=None):
             rejects[reason] += 1
             continue
         eligible[k] = row
-    fps = [r['property_fingerprint'] for r in eligible.values()]
+    fps = [f for r in eligible.values() for f in property_fingerprints(r)]
     if len(set(fps)) != len(fps):
         raise ValueError('duplicate property in scored cohort')
     blocks = {r['h3_block'] for r in eligible.values()}
@@ -263,7 +275,7 @@ def evaluate_predictions(manifest, cohort, predictions, training_fingerprints, l
     eligible, stats = independent_window_preflight(manifest, cohort, now=now)
     if not stats['qualified']:
         return {**stats, 'labels_opened': False, 'release_qualified': False}
-    if any(r['property_fingerprint'] in training_fingerprints for r in eligible.values()):
+    if any(property_fingerprints(r) & training_fingerprints for r in eligible.values()):
         raise ValueError('training/holdout property overlap')
     by_key = {}
     for r in predictions:
@@ -310,7 +322,7 @@ def evaluate_predictions(manifest, cohort, predictions, training_fingerprints, l
             'statistical_gate_passed': candidate_mape <= 5 and ci[0] > 0 and candidate_mae <= base_mae}
 
 
-def freeze_manifest(destination, *, city, training_cutoff, start, end, artifacts, now=None):
+def freeze_manifest(destination, *, city, training_cutoff, start, end, artifacts, now=None, scope_geometry_sha256=None):
     """Record candidate artifact hashes before the forecast window starts."""
     now = now or datetime.now(timezone.utc)
     if city not in CITIES or not all(isinstance(t, datetime) and t.tzinfo for t in (now, training_cutoff, start, end)) or not training_cutoff <= now < start < end or end-start < timedelta(days=2):
@@ -324,6 +336,10 @@ def freeze_manifest(destination, *, city, training_cutoff, start, end, artifacts
            'minimum_eligible':2500, 'minimum_h3_blocks':100, 'minimum_days':2, 'h3_resolution':H3_RESOLUTION[city],
            'metric':'MAPE of asking prices on eligible prospectively captured whole flats',
            'absolute_target_pct':5}
+    if scope_geometry_sha256 is not None:
+        if not isinstance(scope_geometry_sha256,str) or not HASH.fullmatch(scope_geometry_sha256):
+            raise ValueError('invalid coverage geometry hash')
+        obj['scope_geometry_sha256'] = scope_geometry_sha256
     with Path(destination).open('x') as stream:
         json.dump(obj, stream, indent=2)
     return obj
@@ -374,6 +390,7 @@ def main():
     p.add_argument('--score', type=Path, help='Write one-use score report (exclusive)')
     p.add_argument('--manifest', type=Path)
     p.add_argument('--city', choices=sorted(CITIES))
+    p.add_argument('--scope-geometry-sha256')
     p.add_argument('--training-cutoff')
     p.add_argument('--start')
     p.add_argument('--end-exclusive')
@@ -392,7 +409,7 @@ def main():
         if not all(artifacts.values()): p.error('all four artifact file paths are required')
         if a.freeze:
             result = freeze_manifest(a.freeze, city=a.city, training_cutoff=instant(a.training_cutoff),
-                                     start=instant(a.start), end=instant(a.end_exclusive), artifacts=artifacts)
+                                     start=instant(a.start), end=instant(a.end_exclusive), artifacts=artifacts,scope_geometry_sha256=a.scope_geometry_sha256)
         else:
             if not all((a.manifest,a.cohort,a.predictions,a.labels)): p.error('manifest, cohort, prediction and label paths required')
             result = evaluate_from_files(a.manifest,a.cohort,a.predictions,a.labels,artifacts,a.score)
