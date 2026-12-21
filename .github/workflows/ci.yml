@@ -37,8 +37,14 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund
+      - name: Validate source city indices and presets
+        run: |
+          python3 ../deploy/release/verify_locations.py --boundaries ../ml_service/api/district_boundaries --locations public/locations --presets src/data/city-presets.json
+          python3 -m unittest discover -s ../deploy/release -p test_verify_locations.py -v
       - run: node --test scripts/*.test.mjs
       - run: npm run build
+      - name: Validate built city indices byte-for-byte against source
+        run: python3 ../deploy/release/verify_locations.py --boundaries ../ml_service/api/district_boundaries --locations dist/locations --identical-to public/locations
   python:
     name: API and operator fixtures
     runs-on: ubuntu-24.04

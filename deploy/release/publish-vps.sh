@@ -24,10 +24,17 @@ with tarfile.open(sys.argv[1]) as t:
   if p.is_absolute() or '..' in p.parts or not p.parts or p.parts[0]!='dist' or not(m.isfile() or m.isdir()):raise ValueError('unsafe tar member')
  t.extractall(sys.argv[2],filter='data')
 PY
-python3 "$here/publish_frontend.py" manifest --dist "$work/dist" --release "$work"
-cp "$here/publish_frontend.py" "$work/";printf '%s\n' "$commit" > "$work/COMMIT"
+# Revalidate the actual extracted location files against the exact release commit,
+# not a mutable checkout. Missing old geometry-safe inputs also fail closed.
+mkdir "$work/source"
+git -C "$repo" archive "$commit" web/public/locations web/src/data/city-presets.json ml_service/api/district_boundaries | tar -xf - -C "$work/source"
+python3 "$here/verify_locations.py" --boundaries "$work/source/ml_service/api/district_boundaries" --locations "$work/source/web/public/locations" --presets "$work/source/web/src/data/city-presets.json"
+mv "$work/source/ml_service/api/district_boundaries" "$work/district_boundaries"
+python3 "$here/verify_locations.py" --boundaries "$work/district_boundaries" --locations "$work/dist/locations" --identical-to "$work/source/web/public/locations"
+cp "$here/verify_locations.py" "$here/publish_frontend.py" "$work/"
+python3 "$work/publish_frontend.py" manifest --dist "$work/dist" --release "$work";printf '%s\n' "$commit" > "$work/COMMIT"
 # bundle contains only public frontend output + manifest and guarded publisher.
-(cd "$work"; COPYFILE_DISABLE=1 tar -czf upload.tgz dist SHA256SUMS.json publish_frontend.py COMMIT; shasum -a 256 upload.tgz > upload.sha)
+(cd "$work"; COPYFILE_DISABLE=1 tar -czf upload.tgz dist SHA256SUMS.json publish_frontend.py verify_locations.py district_boundaries COMMIT; shasum -a 256 upload.tgz > upload.sha)
 release="/var/lib/geoestate-releases/frontend-${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
 [[ "$release" =~ ^/var/lib/geoestate-releases/frontend-[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z$ ]] || exit 3
 ssh "${sshopts[@]}" "$target" "umask 077; mkdir '$release'; cat > '$release/upload.tgz'" < "$work/upload.tgz"
@@ -37,7 +44,7 @@ set -euo pipefail
 r=$1; expected=$2; cd "$r"; sha256sum -c upload.sha
 python3 - <<'PY'
 import tarfile,pathlib
-allowed={'dist','SHA256SUMS.json','publish_frontend.py','COMMIT'}
+allowed={'dist','SHA256SUMS.json','publish_frontend.py','verify_locations.py','district_boundaries','COMMIT'}
 with tarfile.open('upload.tgz') as t:
  for m in t.getmembers():
   p=pathlib.PurePosixPath(m.name)

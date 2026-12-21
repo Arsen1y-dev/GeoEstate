@@ -60,6 +60,10 @@ jobs:
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund && npm run build
         working-directory: web
+      - name: Validate exact release source and built city indices
+        run: |
+          python3 deploy/release/verify_locations.py --boundaries ml_service/api/district_boundaries --locations web/public/locations --presets web/src/data/city-presets.json
+          python3 deploy/release/verify_locations.py --boundaries ml_service/api/district_boundaries --locations web/dist/locations --identical-to web/public/locations
       - name: Produce and verify SHA-256 manifest
         run: |
           [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]
