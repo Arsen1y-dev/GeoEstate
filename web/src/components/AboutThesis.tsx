@@ -84,6 +84,12 @@ export function AboutThesis({ selectedCity, visible }: { selectedCity: string; v
         </table>
       </details>}
     </section>}
+    {window.location.hostname === '95.170.96.134' && <section className="about-settings-group" aria-labelledby="about-operator-heading">
+      <h2 id="about-operator-heading">Панель оператора</h2>
+      <div className="about-settings-row"><p>Закрытый вход для администратора. Для оценки квартир регистрация не нужна.</p>
+        <a className="control-button" href="https://95.170.96.134/admin/" target="_blank" rel="noopener noreferrer" style={{display:'inline-flex',alignItems:'center',minHeight:44}}>Войти в панель оператора</a>
+      </div>
+    </section>}
     <section className="about-settings-group" aria-labelledby="about-purpose-heading">
       <h2 id="about-purpose-heading"><Info size={19} aria-hidden="true"/> О GeoEstate</h2>
     <div className="about-settings-row"><h3>Что означает прогноз</h3>
