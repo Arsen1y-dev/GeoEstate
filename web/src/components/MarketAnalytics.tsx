@@ -24,8 +24,8 @@ function Activity({ city }: { city: MarketAnalyticsCity }) {
   const peak = Math.max(1, ...days.flatMap(day => [day.appeared ?? 0, day.withdrawn ?? 0]));
   const step = 680 / Math.max(days.length, 1);
   return <section className="market-section" aria-labelledby="activity-market-title">
-    <h2 id="activity-market-title">События в аналитическом индексе</h2>
-    <p className="market-note">Первую фиксацию считаем только среди предложений, вошедших в аналитический индекс. Этот показатель не заменяет счётчик собранных карточек. Снято — есть явная запись о снятии. Повторные отметки не считаем. Это не число продаж.</p>
+    <h2 id="activity-market-title">Первые фиксации и снятия</h2>
+    <p className="market-note">События в аналитическом индексе, не число продаж.</p>
     {known.length > 0 ? <>
       <ul className="series-legend"><li><i style={{background:'var(--chart-appeared)'}} />Первые фиксации: {valueOrDash(city.appeared)}</li><li><i style={{background:'var(--chart-withdrawn)'}} />Снятия: {valueOrDash(city.withdrawn)}</li></ul>
       <svg viewBox="0 0 720 132" role="img" aria-label="Дневное число первых фиксаций и явных снятий" data-testid="market-lifecycle-chart" className="market-chart">
@@ -77,6 +77,8 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, en
   const latest = fullMedians.at(-1) ?? medians.at(-1), change = observedPriceChange(fullMedians);
   const cityData = data && city ? {...data, cities:[city]} : undefined;
   const dateWindow = data?.start && data.end ? marketWindowLabel(data.start,data.end) : null;
+  const pairedChange = city?.complete_paired_median_pct;
+  const hasPartial = city?.series.some(row => row.partial_day);
   return <section className="workspace-width screen market-report" data-testid="market-analytics" aria-labelledby="market-report-title">
     <header className="screen-heading market-report-heading"><h1 id="market-report-title">Аналитика рынка</h1></header>
     {engels && engelsLive && canBrowseArchive && <div className="engels-analytics-scope" role="group" aria-label="Данные Энгельса">
@@ -84,29 +86,39 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, en
       <button type="button" className="control-button" aria-pressed={archived} onClick={() => setPublicFilters({ scope: 'archive' })}>Архив цен</button>
     </div>}
     <section className="market-primary" aria-labelledby="market-trend-title">
-      <h2 id="market-trend-title">{engels && data ? archived ? 'Архив цен · Энгельс' : 'Наблюдения рынка · Энгельс' : name}</h2>
-      <p className="market-primary-label">Медиана цены предложения за м²</p>
+      <div className="market-primary-head">
+        <h2 id="market-trend-title">{engels && data ? archived ? 'Архив цен · Энгельс' : 'Наблюдения рынка · Энгельс' : name}</h2>
+        <label className="market-report-filter">Период<select aria-label="Период наблюдения" value={period}
+          onChange={event=>setPublicFilters({ period: event.target.value })}>{MARKET_PERIODS.map(days=><option key={days} value={days}>{days} дней</option>)}</select></label>
+      </div>
+      <p className="market-primary-label">Медиана цены объявления за м²</p>
       {latest && <p className="market-primary-value" data-testid="market-primary-price">{pps(latest.median_ppm2)}</p>}
       {latest && <p className="market-note">{radarDayLabel(latest.day)} · {formatNum(latest.count)} наблюд.{latest.partial_day ? ' · неполный день' : ''}</p>}
-      {!archived && Number.isFinite(city?.complete_paired_median_pct) && <p className="market-primary-change" data-testid="market-primary-change">
-        <b>{signedPercent.format(city!.complete_paired_median_pct!)}%</b>
-        <span>медиана изменений цен одних объявлений · {valueOrDash(city?.complete_paired_count)} сопоставимых</span>
-      </p>}
-      {change && <p className="market-note">Разница дневных медиан: <strong>{signedPercent.format(change.percent)}%</strong> · {marketWindowLabel(change.first.day,change.last.day)}. Состав выборки меняется.</p>}
-      {latest && medians.some(row=>row.partial_day) && <p className="market-note">Неполный день исключён из сравнения цен.</p>}
-      {engels && <p className="market-note">{archived
-        ? 'Сохранённые цены. Сколько квартир сейчас в продаже, неизвестно.'
-        : 'Наблюдения объявлений, не сделки и не подтверждение продажи.'}</p>}
+      {city?.available && <dl className="market-price-changes">
+        {!archived && <div data-testid="market-primary-change">
+          <dt>Как менялись цены тех же квартир</dt>
+          <dd><strong>{Number.isFinite(pairedChange) ? `${signedPercent.format(pairedChange!)}%` : '—'}</strong></dd>
+          <dd className="market-change-context">{Number.isFinite(pairedChange) ? `${valueOrDash(city.complete_paired_count)} сопоставимых объявлений` : 'Нет сопоставимых цен'}</dd>
+        </div>}
+        <div data-testid="market-composition-change">
+          <dt>Сдвиг медианы выборки</dt>
+          <dd><strong>{change ? `${signedPercent.format(change.percent)}%` : '—'}</strong></dd>
+          <dd className="market-change-context">{change ? marketWindowLabel(change.first.day,change.last.day) : 'Недостаточно дневных цен'}. Состав меняется.</dd>
+        </div>
+      </dl>}
+      {archived && <p className="market-note">Сохранённые цены. Сколько квартир сейчас в продаже, неизвестно.</p>}
       {status === 'loading' ? <p className="market-note" role="status">Загружаем цены…</p>
         : status === 'error' ? <p className="market-note" role="alert">Не удалось загрузить аналитику. <button type="button" className="link-action" onClick={request.retry}><RefreshCw size={16}/> Повторить</button></p>
         : !cityData || !city?.available ? <p className="market-note" role="status">Нет подтверждённой выборки для выбранного периода.</p>
         : <MarketTrend key={`${selectedCity}:${scope}:${data?.start}:${data?.end}`} data={cityData} minDailySample={minDailySample}/>}
-      <div className="market-period-row">
-        <label className="market-report-filter">Период<select aria-label="Период наблюдения" value={period}
-          onChange={event=>setPublicFilters({ period: event.target.value })}>{MARKET_PERIODS.map(days=><option key={days} value={days}>{days} дней</option>)}</select></label>
-        {dateWindow && <p className="market-note"><strong>{dateWindow}</strong><br/>{medians.length}/{period} дней с медианой</p>}
-        {cityData && city?.available && <div className="market-analytics-tools"><button type="button" className="control-button" onClick={()=>downloadMarketCsv(cityData)}><Download size={16}/> CSV</button><button type="button" className="control-button" onClick={()=>downloadMarketXlsx(cityData)}><Download size={16}/> XLSX</button></div>}
-      </div>
+      {dateWindow && <p className="market-note market-period-window"><strong>{dateWindow}</strong> · {medians.length}/{period} дней с медианой</p>}
+      {hasPartial && <p className="market-note">Неполный день исключён из этих сравнений.</p>}
+      {!archived && <p className="market-note">Цены объявлений, не сделок.</p>}
+      {cityData && city?.available && <div className="market-analytics-tools" aria-label="Выгрузить выбранный период">
+        <span className="market-note">Выгрузить данные</span>
+        <button type="button" className="control-button" onClick={()=>downloadMarketCsv(cityData)}><Download size={16} aria-hidden="true"/> CSV</button>
+        <button type="button" className="control-button" onClick={()=>downloadMarketXlsx(cityData)}><Download size={16} aria-hidden="true"/> XLSX</button>
+      </div>}
     </section>
     {data && <>
       {city?.available && <section className="market-section" aria-labelledby="market-city-title"><h2 id="market-city-title">Показатели за период</h2>
@@ -115,9 +127,8 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, en
           <div><dt>Наблюдения цен</dt><dd><strong>{formatNum(city.price_observations)}</strong></dd></div>
           <div><dt>{archived ? 'Объявлений в архиве' : 'Уникальных объявлений'}</dt><dd><strong>{formatNum(city.unique_offers)}</strong></dd></div>
         </dl>
-        {archived && <p className="market-note">{formatNum(city.unique_offers)} архивных объявл. · {formatNum(city.price_observations)} наблюдений.</p>}
         {!archived && engels && city.latest_offer_count != null && <p className="market-note">
-          К концу окна: {formatNum(city.latest_offer_count)} объявл. без подтверждённого снятия. Всего {formatNum(city.price_observations)} наблюдений цены.
+          К концу периода: {formatNum(city.latest_offer_count)} объявл. без подтверждённого снятия.
         </p>}
       </section>}
     </>}
@@ -129,17 +140,15 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, en
           {city.monitoring?.cycles ? <><div className="market-monitoring-counts">
             {([['Новые ссылки','new_links'],['Собрано карточек','new_cards'],['Перепроверено','rechecked']] as const).map(([label,field])=><div key={field}><span>{label}</span><strong>{valueOrDash(city.monitoring?.[field])}</strong>
               <small>Записей в циклах: {valueOrDash(city.monitoring?.[`${field}_reported_cycles`])} / {city.monitoring?.cycles}</small></div>)}
-            </div><p className="market-note">Сумма операций из завершённых циклов парсера, не число уникальных квартир. Неизвестные значения не заменяем нулями. День окончания цикла учитывается по времени города. Индекс цен формируется отдельно и может отставать от сбора.</p>
+            </div><p className="market-note">Операции завершённых циклов, не число уникальных квартир.</p>
             <details className="market-section-details"><summary>По дням</summary><ul className="market-lifecycle-table">{city.series.map(day=><li key={day.day}><strong>{radarDayLabel(day.day)}{day.partial_day?' · неполный':''}</strong><span>Карточки: {valueOrDash(day.monitoring?.new_cards)}</span><span>Перепроверки: {valueOrDash(day.monitoring?.rechecked)}</span><span>Снятия: {valueOrDash(day.monitoring?.newly_removed)}</span></li>)}</ul></details>
            </> : <p className="market-note">За этот период подтверждённых записей о циклах нет. Это не означает, что новых объявлений не было.</p>}
           {city.monitoring_truncated && <p className="market-note">Журнал обрезан по лимиту чтения; ранние дни могут быть неполными.</p>}
           </section><Activity city={city}/>
-          <section className="market-section" aria-labelledby="market-drops-title"><h2 id="market-drops-title">Изменения цены одних объявлений · {CITY_NAMES[selectedCity]}</h2>
-            <div className="market-matched-headline"><span>Медиана изменения между первым и последним полными днями наблюдения</span>
-            <strong>{percentOrDash(city.complete_paired_median_pct)}</strong><small>{valueOrDash(city.complete_paired_count)} сопоставимых объявлений. Незавершённый день исключён.</small></div>
+          <section className="market-section" aria-labelledby="market-drops-title"><h2 id="market-drops-title">Снижения цен</h2>
+            <p className="market-note">По сопоставимым объявлениям, включая текущий день.</p>
             <dl className="market-city-summaries market-drop-summary"><div><dt>Доля объявлений со снижением</dt><dd><strong>{percentOrDash(city.decrease_pct)}</strong></dd><dd>{valueOrDash(city.decreased_count)} из {valueOrDash(city.paired_count)} сопоставимых</dd></div>
               <div><dt>Медиана снижения</dt><dd><strong>{percentOrDash(city.median_decrease_pct)}</strong></dd><dd>Только среди тех, где цена снизилась</dd></div></dl>
-            <p className="market-note">Сравниваем первую и последнюю фактические цены одного объявления в выбранном периоде. В знаменателе объявления, наблюдавшиеся минимум в два разных дня, включая лоты с неизменной ценой. Доля снижений выше учитывает и текущий день; отдельная медиана по полным дням не зависит от его состава.</p>
           </section>
           </>}
           <section className="market-section" aria-labelledby="market-distribution-title"><h2 id="market-distribution-title">Распределение цен · {CITY_NAMES[selectedCity]}</h2>
@@ -158,7 +167,11 @@ export function MarketAnalytics({ selectedCity, visible, onOpenZone, archive, en
         </>:null}
         {city?.available && <details className="market-section market-section-details"><summary>Как считаем</summary>
           <p className="market-note">Это цены объявлений, не сделок и не весь рынок. Период заканчивается последним днём наблюдений или завершённых циклов. Дни без цен остаются пустыми.</p>
-          <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше {minDailySample} цен за день; пропуски не соединяем. Разница первой и последней медиан не показывает, как изменилась цена одних и тех же квартир.</p>
+          <p className="market-note">Берём одну цену на объявление в день. Для медианы нужно не меньше {minDailySample} цен за день; пропуски не соединяем. Сдвиг медианы — разница первой и последней медиан выборки, а не цена одних и тех же квартир.</p>
+          {!archived && <>
+            <p className="market-note">Как менялись цены тех же квартир: медиана изменения первой и последней фактической цены каждого сопоставимого объявления за полные дни окна. Для доли снижений считаем первое и последнее наблюдение в разные дни, включая текущий день и объявления с неизменной ценой. Медиана снижения — только среди подешевевших.</p>
+            <p className="market-note">Операции сбора и перепроверки считаем по завершённым циклам, день окончания — по времени города. Неизвестные значения не заменяем нулями. Индекс цен формируется отдельно и может отставать от сбора. Первые фиксации считаем только среди вошедших в аналитический индекс; снятия — по явной записи без повторов. Это не продажи.</p>
+          </>}
           <p className="market-note">{archived ? 'Медиана за период считается по сохранённым ценам. Актуальность и снятие объявлений не проверялись.' :
             'Для медианы по выборке берём последнюю наблюдавшуюся цену каждого объявления и исключаем снятые к концу периода. Одна квартира может встречаться на нескольких площадках.'}</p>
           <details className="market-section-details"><summary>Дневные значения и объём</summary>

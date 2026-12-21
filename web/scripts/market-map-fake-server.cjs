@@ -44,11 +44,11 @@ async function installMapRoutes(page, base, options={}) {
     if(path.endsWith('/market-map/layers')) {
       const centre=fixtureCities[city].center;
       return route.fulfill({json:{type:'FeatureCollection',city,resolution:Number(url.searchParams.get('resolution')||8),
-        features:[{type:'Feature',geometry:polygon(centre,.028,.036),
+        features:options.emptyZones?[]:[{type:'Feature',geometry:polygon(centre,.028,.036),
           properties:{h3_index:zone,centroid_lat:centre[0],centroid_lon:centre[1],listings_count:17,median_price_per_m2:956400,
             active_count:16,closed_count:1,unknown_count:0,infrastructure_available:false,observed_at:stamp,
             paired_count:9,change_pct:-3.5}}],
-        listings_count:17,observed_at:stamp,period_start:'2026-12-06',period_end:day,min_pairs:3}});
+        listings_count:options.emptyZones?0:17,observed_at:stamp,period_start:'2026-12-06',period_end:day,min_pairs:3}});
     }
     if(path.includes('/market-map/areas/')) return route.fulfill({json:{items:[projection(city)],total:1,observed_at:stamp}});
     if (path.endsWith('/market-map/district-boundaries') || path.endsWith('/market-map/districts')) {

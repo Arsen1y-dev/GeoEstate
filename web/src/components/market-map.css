@@ -53,13 +53,25 @@
 .market-center:disabled { color: var(--secondary); }
 .market-status { display: flex; align-items: center; justify-content: space-between; gap: .45rem; padding: .28rem .45rem .28rem .75rem; min-height: 3.25rem; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .market-status strong { font-weight: 670; }
-.market-legend { padding: .1rem .75rem; font-size: .77rem; }
-.market-legend summary { min-height: 2.75rem; cursor: pointer; display: flex; align-items: center; justify-content: space-between; font-weight: 650; }
-.market-legend summary::after { content: '+'; color: var(--secondary); font-size: 1rem; }
-.market-legend[open] summary::after { content: '−'; }
-.market-legend[open] { padding-bottom: .65rem; }
-.market-legend p { margin-block: .35rem .15rem; }
-.market-swatch { display: flex; align-items: center; gap: .5rem; min-height: 1.24rem; }
+.market-mobile-legend-anchor { display: none; }
+.market-legend-toggle { grid-template-rows: auto auto; align-content: center; gap: .07rem; }
+.market-legend-toggle span { font-size: .64rem; font-weight: 650; line-height: 1.1; }
+.market-legend-toggle[aria-expanded=true] { border-color: var(--action); color: var(--action); }
+.market-interaction:has(.market-legend-toggle[aria-expanded=true]) { z-index: 790; }
+.market-legend-popover {
+  position: absolute; right: calc(100% + .4rem); bottom: 0;
+  width: min(17rem, 55vw);
+  max-height: min(22rem, max(5rem, calc(var(--viewport-height) - var(--header-height) - var(--nav-reserve) - 9.5rem)));
+  overflow: auto; overscroll-behavior: contain; background: var(--surface);
+  padding: .2rem .7rem .65rem; font-size: .84rem; line-height: 1.4;
+}
+.market-legend-popover[hidden] { display: none; }
+.market-legend-popover header { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.market-legend-popover header h2 { font-size: .94rem; font-weight: 650; }
+.market-legend-popover header button { flex: 0 0 2.75rem; min-height: 2.75rem; display: grid; place-items: center; }
+.market-legend-popover .market-muted { font-size: .82rem; }
+.market-legend-popover p { margin-block: .35rem; }
+.market-swatch { display: flex; align-items: center; gap: .5rem; min-height: 1.55rem; }
 .market-swatch i { width: .68rem; height: .68rem; border-radius: .2rem; border: 1px solid var(--line); flex: 0 0 auto; }
 .market-drawer-head p { color: var(--secondary); font-size: .76rem; }
 .market-drawer-head h2 { font-size: clamp(1.13rem, 1.5vw, 1.37rem); font-weight: 680; letter-spacing: -.028em; overflow-wrap: anywhere; }
@@ -123,7 +135,7 @@
 .district-drawer-scroll > .market-muted { margin-block: .6rem; }
 .district-drawer .market-compare-column { min-width: 0; overflow-wrap: anywhere; }
 .district-drawer .market-compare-column dt { color: var(--secondary); font-size: .75rem; }
-.market-legend a { color: var(--action); text-decoration: underline; text-underline-offset: .15em; }
+.market-legend-popover a { color: var(--action); text-decoration: underline; text-underline-offset: .15em; }
 .district-pair { margin-top: 0; grid-template-rows: auto auto repeat(4, auto) auto; row-gap: 0; }
 .district-pair .market-compare-column { display: grid; grid-row: span 7; grid-template-rows: subgrid; }
 .district-pair h3 { padding-block: .1rem .42rem; }
@@ -221,6 +233,15 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
   .market-interaction {
     top: .375rem; bottom: auto; right: max(.375rem, var(--safe-right));
   }
+  .market-legend-desktop { display: none; }
+  .market-mobile-legend-anchor:not(:empty) { display: flex; flex: none; }
+  .market-legend-control { display: contents; }
+  .map-sheet-head .market-legend-toggle { grid-template-rows: auto auto; align-content: center; gap: .07rem; }
+  .market-legend-popover {
+    top: 3.35rem; bottom: auto;
+    width: min(17rem, calc(100vw - var(--safe-left) - var(--safe-right) - 4.2rem));
+    max-height: min(22rem, max(5rem, calc(var(--viewport-height) - var(--header-height) - var(--nav-reserve) - 4.65rem)));
+  }
   .market-map .leaflet-control-zoom { margin-right: max(.375rem, var(--safe-right)); margin-bottom: .375rem; }
   .market-map .leaflet-bottom.leaflet-right { right: 0; }
   .market-map .leaflet-control-attribution { margin-right: var(--safe-right); }
@@ -272,7 +293,7 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
   .market-inspection, .market-settings, .market-base-only .market-nav {
     position: static; width: auto; max-height: none; overflow: visible; border-radius: 0;
   }
-  .market-target-slot, .market-nav, .market-drawer, .market-status, .market-legend {
+  .market-target-slot, .market-nav, .market-drawer, .market-status {
     border: 0; border-radius: 0; box-shadow: none; background: transparent; backdrop-filter: none;
   }
   .market-nav-head, .map-settings-filter { display: none; }
@@ -282,7 +303,7 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
   .market-canvas[data-controls=true] .market-nav-content > :not(.market-filters) { display: none; }
   .market-canvas[data-controls=true] .market-filters { margin-top: 0; }
   .market-canvas .market-nav { padding: .45rem .12rem; border-top: 1px solid var(--line); }
-  .market-status, .market-legend { padding-inline: .12rem; border-top: 1px solid var(--line); }
+  .market-status { padding-inline: .12rem; border-top: 1px solid var(--line); }
   .market-drawer, .market-target-slot { padding: .28rem .12rem; }
   .market-area-drawer :is(.market-drawer-head, .market-drawer-scroll, .market-drawer-cta) { padding-inline: .12rem; }
   .market-drawer-scroll { padding-bottom: .35rem; }
@@ -298,6 +319,10 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
        (max-width: 970px) and (max-height: 500px) and (orientation: landscape) {
   .market-search { width: min(15rem, 28%); }
   .market-interaction { flex-direction: row-reverse; }
+  .market-legend-popover {
+    top: calc(100% + .35rem); right: 0;
+    max-height: max(4.5rem, calc(var(--viewport-height) - var(--header-height) - var(--nav-reserve) - 4.35rem));
+  }
   .map-sheet { width: min(12rem, 29%); }
   .map-sheet[data-detent=middle], .map-sheet[data-detent=full], .map-sheet[data-dragging] { width: min(25rem, 48%); }
 }
@@ -309,4 +334,16 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
 /* Keep the geographic background dark without altering analytical layer colors or labels. */
 .dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.55) brightness(.77) contrast(1.09); }
 .dark .leaflet-container { background: #20252b; }
-.market-legend summary { gap: .5rem; }
+/* Let street names and roads remain visible rather than flattening the night
+   basemap under a solid blanket of data. Hover and selected outlines stay clear.
+   CSS follows system/theme switches immediately without redrawing the polygons. */
+.dark .market-map .market-shape { fill-opacity: .34; stroke: #a4b7ca; stroke-opacity: .58; }
+.dark .market-map .market-district { fill-opacity: .30; }
+.dark .market-map .market-shape-muted { fill-opacity: .18; stroke-opacity: .38; }
+.dark .market-map .market-shape-unknown { fill-opacity: .12; }
+.dark .market-map .market-shape-muted.market-shape-unknown { fill-opacity: .08; }
+.dark .market-map .market-shape-emphasis,
+.dark .market-map .market-shape:hover { stroke: #a7d2ff; stroke-opacity: .95; }
+@media (prefers-contrast: more) {
+  .dark .market-map .market-shape { stroke-opacity: .86; }
+}

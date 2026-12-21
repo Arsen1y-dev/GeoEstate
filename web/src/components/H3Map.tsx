@@ -15,6 +15,7 @@ import { useSectionFilters } from '../context/GeoEstateContext';
 import { useSessionCityValue } from '../utils/useSessionCityValue';
 import { DistrictPanels, DistrictReportPeriod, DistrictSearch, districtSelection, findDistrict, useDistrictMap, useDistrictPolygons, type DistrictFeature } from './MarketDistricts';
 import { MapSheet, mapSheetHeight, mobileMap, type MapDetent } from './MapSheet';
+import { MapLegend } from './MapLegend';
 import './market-map.css';
 
 const CITY_MAP_VIEW: Record<string, { center: [number, number]; zoom: number }> = {
@@ -77,6 +78,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const detentBeforeFilters = useRef<MapDetent>('peek');
   const [detent, setDetent] = useState<MapDetent>('peek');
   const [desktopCompact, setDesktopCompact] = useState(false);
+  const [legendMount, setLegendMount] = useState<HTMLSpanElement | null>(null);
   const [publicFilters, setPublicFilters] = useSectionFilters('map');
   const resolution = Number(publicFilters.scale ?? 8);
   const districtsAvailable = selectedCity !== 'engels';
@@ -416,8 +418,10 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       const unknown = metric === 'urban_quality' && !p.infrastructure_available || metric === 'liquidity' && p.liquidity_pct == null;
       const color = metric === 'change' ? changeColor(p.change_pct) : unknown ? '#78818d' : scale.colorOf(p);
       const muted = !!chosen && chosen.properties.h3_index !== p.h3_index;
+      const unavailable = metric === 'change' && p.change_pct == null || unknown;
       return { fillColor: color, weight: resolution === 9 ? .6 : 1, opacity: muted ? .45 : .8, color: '#f4f6f7',
-        fillOpacity: (metric === 'change' && p.change_pct == null) || unknown ? (muted ? .17 : .28) : muted ? .38 : .70 };
+        fillOpacity: unavailable ? (muted ? .17 : .28) : muted ? .38 : .70,
+        className: ['market-shape', 'market-cell', unavailable ? 'market-shape-unknown' : '', muted ? 'market-shape-muted' : ''].filter(Boolean).join(' ') };
     }
     const group = L.geoJSON({ type: 'FeatureCollection', features } as unknown as GeoJSON.GeoJsonObject, {
       style: feature => feature ? style(feature as unknown as MarketFeature) : {},
@@ -581,6 +585,28 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       const center = mapRef.current?.getCenter();
       if (center && canSelectCenter) selectAt({ point: [center.lat, center.lng], label: 'Область в центре карты' });
     }} disabled={!canSelectCenter}><MapPin size={19} aria-hidden="true" /></button>}
+      {districtMode && districts.metadata && <MapLegend mobileMount={legendMount} key={selectedCity + ":districts"} title={`Районы · ${metric === 'change' ? 'Изменение цен' : metric === 'density' ? 'Число объявлений' : 'Цена за м², ₽'}`}>
+        <p className="market-muted">{districts.metadata.scope}</p>
+        <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p>
+        {districts.status === 'ready' && metric === 'change' && changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }}/>{band.label}</div>)}
+        {districts.status === 'ready' && metric !== 'change' && [...districts.rows.values()].some(row => metric === 'density' ? row.listings_count > 0 : row.median_price_per_m2 != null) &&
+          districtScale.bands.map(({from,to,color})=><div className="market-swatch" key={color}><i style={{backgroundColor:color}}/>{from == null && to == null ? 'Один диапазон' : from == null ? `До ${formatNum(to)}` : to == null ? `От ${formatNum(from)}` : `${formatNum(from)} – ${formatNum(to)}`}</div>)}
+        <div className="market-swatch"><i style={{ backgroundColor: '#78818d' }} aria-hidden="true"/>Нет данных или мало наблюдений</div>
+        <p className="market-muted">Источник границ: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>, снимок получен {radarDayLabel(districts.metadata.retrieved_on)}.</p>
+      </MapLegend>}
+      {!districtMode && layer.status === 'ready' && data && <MapLegend mobileMount={legendMount} key={selectedCity + ":zones"} title={metric === 'change' ? 'Изменение цен' : scale.title}>
+        {metric === 'change' ? <>
+          <p className="market-muted">{data.period_start && data.period_end ? `${marketDate(data.period_start)} — ${marketDate(data.period_end)}` : 'Нет дат наблюдений.'}</p>
+          {changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }} />{band.label}</div>)}
+          <p className="market-muted">Изменение цен тех же объявлений. Не менее {data.min_pairs ?? 3} пар наблюдений. Не цены сделок.</p>
+          {!features.some(f => f.properties.change_pct != null) && <p className="market-muted">Нет областей с достаточной историей за этот период.</p>}
+        </> : <>
+          {(metric === 'urban_quality' ? features.some(f => f.properties.infrastructure_available) : metric === 'liquidity' ? features.some(f => f.properties.liquidity_pct != null) : features.length > 0) ? scale.bands.map(({ from, to, color }) => <div className="market-swatch" key={color}><i style={{ backgroundColor: color }} />{from == null && to == null ? 'Один диапазон' : from == null ? `До ${formatNum(to)}` : to == null ? `От ${formatNum(from)}` : `${formatNum(from)} – ${formatNum(to)}`}</div>) : <p className="market-muted">Нет зон с данными по выбранным фильтрам.</p>}
+          <p className="market-muted">{metric === 'urban_quality' ? 'Серые ячейки — индекса нет. Индекс инфраструктуры из готового слоя. Фильтры меняют видимые области, а не значения индекса.'
+            : metric === 'liquidity' ? 'Доля снятых среди объявлений с известным статусом после фильтров. Снятое объявление не равно сделке.'
+              : 'Данные выгрузки после фильтров. Зоны карты не являются официальными районами.'}</p>
+        </>}
+      </MapLegend>}
   </div>;
   const canvas = <div ref={mapContainer} className="market-map" role="region" aria-label="Карта недвижимости" aria-describedby="market-keyboard-help" data-testid="market-map" />;
   const tileWarning = tileError && <div role="status" className="market-tile-warning">
@@ -645,7 +671,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     <MapSheet detent={detent} onDetent={next => {
       if (controlsOpen && next !== 'full') setControlsOpen(false);
       setDetent(next);
-    }} handleRef={sheetHandle} actions={filterButton(true)} description={<>
+    }} handleRef={sheetHandle} actions={<>{filterButton(true)}<span ref={setLegendMount} className="market-mobile-legend-anchor"/></>} description={<>
       <strong>{compare ? 'Сравнение' : selected?.label ?? metrics.find(option => option.id === metric)?.label}</strong>
       <span aria-live="polite">{areaSummary}</span></>}>
       <div className="market-inspection"><div className="market-target-slot">{targetBanner}
@@ -741,29 +767,6 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
         </div>
         <button type="button" className="theme-control" disabled={districtMode ? districts.boundaryStatus === 'loading' || districts.status === 'loading' : layer.status === 'loading'} aria-label="Обновить карту" title="Обновить карту" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /></button>
       </div>
-      {districtMode && districts.metadata && <details className="market-float market-legend">
-        <summary>Легенда районов</summary>
-        <p className="market-muted">{districts.metadata.scope}</p>
-        <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p>
-        {districts.status === 'ready' && metric === 'change' && changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }}/>{band.label}</div>)}
-        {districts.status === 'ready' && metric !== 'change' && (metric === 'density' || [...districts.rows.values()].some(row => row.median_price_per_m2 != null)) &&
-          districtScale.bands.map(({from,to,color})=><div className="market-swatch" key={color}><i style={{backgroundColor:color}}/>{from == null && to == null ? 'Один диапазон' : from == null ? `До ${formatNum(to)}` : to == null ? `От ${formatNum(from)}` : `${formatNum(from)} – ${formatNum(to)}`}</div>)}
-        <p className="market-muted">Серый цвет: нет данных или мало наблюдений. Источник границ: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>, снимок получен {radarDayLabel(districts.metadata.retrieved_on)}.</p>
-      </details>}
-      {!districtMode && layer.status === 'ready' && data && <details className="market-float market-legend">
-        <summary>Легенда · {metric === 'change' ? 'Изменение цен' : scale.title}</summary>
-        {metric === 'change' ? <>
-          <p className="market-muted">{data.period_start && data.period_end ? `${marketDate(data.period_start)} — ${marketDate(data.period_end)}` : 'Нет дат наблюдений.'}</p>
-          {changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }} />{band.label}</div>)}
-          <p className="market-muted">Медиана изменений по тем же объявлениям возле начала и конца периода. Цвет от {data.min_pairs ?? 3} пар. Это не цены сделок.</p>
-          {!features.some(f => f.properties.change_pct != null) && <p className="market-muted">Нет областей с достаточной историей за этот период.</p>}
-        </> : <>
-          {scale.bands.map(({ from, to, color }) => <div className="market-swatch" key={color}><i style={{ backgroundColor: color }} />{from == null && to == null ? 'Один диапазон' : from == null ? `До ${formatNum(to)}` : to == null ? `От ${formatNum(from)}` : `${formatNum(from)} – ${formatNum(to)}`}</div>)}
-          <p className="market-muted">{metric === 'urban_quality' ? 'Серые ячейки — индекса нет. Индекс инфраструктуры из готового слоя. Фильтры меняют видимые области, а не значения индекса.'
-            : metric === 'liquidity' ? 'Доля снятых среди объявлений с известным статусом после фильтров. Снятое объявление не равно сделке.'
-              : 'Данные выгрузки после фильтров. Зоны карты не являются официальными районами.'}</p>
-        </>}
-      </details>}
     </div>
 
       </div>

@@ -44,3 +44,7 @@ node web/scripts/engels-market-validation.cjs
 node web/scripts/versioned-radar-validation.cjs "$PWD/web/dist"
 
 node web/scripts/backup-transfer-validation.cjs "$PWD/web/dist"
+# Restore the geography legend and analytics reader acceptance on every build.
+node web/scripts/market-map-interaction-validation.cjs
+node web/scripts/market-reader-validation.cjs
+MARKET_READER_SCENARIO=live node web/scripts/market-reader-validation.cjs

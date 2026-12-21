@@ -7,9 +7,12 @@ const origin = new URL(process.env.GEOESTATE_HTTP || 'http://127.0.0.1:3000/');
 if (!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)) throw Error('Use a local build');
 const engine = process.env.BROWSER_ENGINE || 'chromium';
 const archived = process.env.MARKET_READER_SCENARIO !== 'live';
-const scenarios = [[320,568],[402,874],[1512,982]];
+const scenarios = [[320,568],[390,844],[1440,900]];
 const prices = {moscow:470000,spb:275000,saratov:106000,engels:99000};
 const legacy = ['moscow','spb','saratov'];
+const bundledArchive = JSON.parse(fs.readFileSync(path.join(__dirname,'../public/engels-market-archive.json'),'utf8')).periods;
+const shortDate = value => new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(value+'T00:00:00Z'));
+const normal = value => value.replace(/\s+/gu,' ').trim();
 const analyticsUrl = (city, period = 30) => new URL(`?section=analytics&city=${city}&period=${period}`,origin).href;
 const date = (d,n=0) => new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 function market(city, period, scope){
@@ -17,7 +20,7 @@ function market(city, period, scope){
   const start = date(end,1-period);
   return {start,end,period,...(scope ? {observation_scope:scope} : {}), cities:(city === 'engels' ? ['engels'] : legacy).map(id => ({
     city:id,available:true,unique_offers:64,price_observations:165,paired_count:5,decreased_count:2,median_ppm2:prices[id]-.25,
-    decrease_pct:40,median_decrease_pct:1,last_day:end,series:[
+    decrease_pct:40,median_decrease_pct:1,complete_paired_median_pct:4.2,complete_paired_count:4,last_day:end,series:[
       { day:date(end,-5),count:17,median_ppm2:prices[id],covered:true },
       { day:date(end,-4),count:20,median_ppm2:Math.round(prices[id]*1.02),covered:true },
       { day:date(end,-3),count:2,median_ppm2:999999,covered:true },
@@ -40,7 +43,12 @@ function track(p,calls,errors) {
       const scope=url.searchParams.get('observation_scope');
       calls.push({type:'analytics',city,period,scope});
       if(city==='engels'&&scope!=='live')return route.fulfill({status:503,body:'No server archive in fixture'});
-      return route.fulfill({json:market(city,period,scope)});
+      const response=market(city,period,scope);
+      if(city==='saratov'&&period===14){
+        const row=response.cities.find(c=>c.city===city);
+        Object.assign(row,{available:false,unique_offers:0,price_observations:0,median_ppm2:null,complete_paired_median_pct:null,complete_paired_count:null,series:[]});
+      }
+      return route.fulfill({json:response});
     }
     if(url.pathname.endsWith('/research-evidence')){
       calls.push({type:'evidence'});
@@ -74,9 +82,23 @@ async function validate(page,width,height,theme){
   await mainPlot.waitFor();
   assert.deepEqual(await plotCities(mainPlot),['saratov']);
   assert.match(styles(await hero.getByTestId('market-primary-price').innerText()),/116600₽\/м²/u);
-  assert.match(await hero.getByTestId('market-primary-change').innerText(),/\+10\s*%/u);
+  assert.match(await hero.getByTestId('market-primary-change').innerText(),/\+4,2\s*%/u);
+  assert.match(await hero.getByTestId('market-primary-change').innerText(),/Как менялись цены тех же квартир/u);
+  assert.match(await hero.getByTestId('market-composition-change').innerText(),/\+10\s*%/u);
   const primaryBox=await mainPlot.boundingBox();
-  assert(primaryBox && primaryBox.y < height && primaryBox.width > 145);
+  assert(primaryBox && primaryBox.y < height-90 && primaryBox.width > 145, JSON.stringify(primaryBox));
+  const ratios=await hero.evaluate(el=>{
+    const luminance=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+    const b=luminance(getComputedStyle(el).backgroundColor);
+    return [...el.querySelectorAll('.market-primary-head h2,.market-primary-label,.market-primary-value,.market-price-changes dt,.market-price-changes dd,.market-note')].map(e=>{
+      const f=luminance(getComputedStyle(e).color);
+      return (Math.max(f,b)+.05)/(Math.min(f,b)+.05);
+    });
+  });
+  assert(ratios.every(value=>value>=4.5),JSON.stringify(ratios));
+  const filter=hero.getByRole('combobox',{name:'Период наблюдения'});
+  assert(await filter.evaluate(e=>e.getBoundingClientRect().height>=43.9),'Period tap target');
+
   const sliders=hero.getByRole('group',{name:'Выбрать день на графике цены'});
   const day=hero.getByTestId('trend-day-summary');
   await sliders.press('End');
@@ -101,7 +123,7 @@ async function validate(page,width,height,theme){
   assert.deepEqual(await plotCities(sharedChart),legacy);
   assert.deepEqual(await plotCities(separateChart),['engels']);
   assert.match(await shared.innerText(),/16\s+дек/u);
-  assert.match(await separate.innerText(),archived ? /26\s+нояб/u : /11\s+дек/u);
+  assert(normal(await separate.innerText()).includes(normal(shortDate(archived ? bundledArchive[30].end : '2026-12-11'))));
   assert.equal(requests.filter(q=>q.type==='analytics').length,archived ? 1 : 2);
   assert(await sharedChart.locator('path[stroke-dasharray="6 3"]').count() >= 1);
   assert.match(await comparison.textContent(),/отдельное окно наблюдений/u);
@@ -118,8 +140,9 @@ async function validate(page,width,height,theme){
   assert.deepEqual(await plotCities(engelsHero.getByTestId('market-trend-chart')),['engels']);
   if(archived){
     assert.equal(await engelsHero.getByTestId('market-primary-change').count(),0);
-    assert(await engelsHero.getByText(/Медиана есть только за один день/u).isVisible());
-    assert.match(await engelsHero.textContent(),/1\/7 дней с медианой/u);
+    const expectedDays = bundledArchive[7].cities[0].series.filter(row=>row.count>=10 && row.median_ppm2!=null).length;
+    if (expectedDays===1) assert(await engelsHero.getByText(/Медиана есть только за один день/u).isVisible());
+    assert((await engelsHero.textContent()).includes(`${expectedDays}/7 дней с медианой`));
   }
   await main.getByText('Сравнить города',{exact:true}).click();
   await main.getByRole('checkbox',{name:'Москва',exact:true}).check();
@@ -138,6 +161,15 @@ async function validate(page,width,height,theme){
   await page.getByText('Для этого города подтверждённых метрик нет.',{exact:true}).waitFor();
   await page.getByRole('combobox',{name:'Город для метрик'}).selectOption('saratov');
   await page.getByRole('cell').filter({hasText:'15,48'}).waitFor();
+  // An empty period must be an explicit empty state, not a fake zero or a stale chart.
+  await page.goto(analyticsUrl('saratov',14),{waitUntil:'domcontentloaded'});
+  await hero.getByText('Нет подтверждённой выборки для выбранного периода.').waitFor();
+  assert.equal(await mainPlot.count(),0);
+  assert.equal(await hero.getByTestId('market-primary-price').count(),0);
+  assert.equal(await hero.getByRole('button',{name:'CSV',exact:true}).count(),0);
+  await filter.selectOption('30');
+  await mainPlot.waitFor();
+  assert.equal(await filter.inputValue(),'30');
   assert.deepEqual(errors,[]);
   console.log(`PASS ${engine} ${width}×${height} ${theme} ${archived?'archive':'live'}: one-city first fold, gaps and dates, lazy four-city comparisons, unified About, scoped metrics`);
 }
@@ -145,8 +177,7 @@ async function validate(page,width,height,theme){
 (async()=>{
   const b=await pw[engine].launch(engine==='chromium'&&process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} : {});
   try{
-    for(const [width,height] of scenarios){
-      const theme=width===402?'dark':'light';
+    for(const [width,height] of scenarios) for (const theme of ['light','dark']) {
       const page=await b.newPage({viewport:{width,height},isMobile:width<700,hasTouch:width<700,colorScheme:theme,reducedMotion:'reduce'});
       page.setDefaultTimeout(7500);
       try{await validate(page,width,height,theme);}finally{await page.context().close();}
