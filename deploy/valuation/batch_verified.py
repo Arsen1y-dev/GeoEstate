@@ -61,7 +61,19 @@ def validated_result(pred):
         if not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<=0: raise ValueError('invalid_prediction')
     return {k:pred[k] for k in VERSIONS+RESULT_FIELDS}
 
-def run_city(city, api_call:Callable=api, limit=None, pause=.5):
+def wait_resources():
+    """Cooperative VPS guard; don't compete with the serving API during pressure."""
+    for _ in range(30):
+        mem=Path('/proc/meminfo').read_text()
+        available=int(re.search(r'^MemAvailable:\s+(\d+)',mem,re.M)[1])
+        cpu=float(re.search(r'^some avg10=([0-9.]+)',Path('/proc/pressure/cpu').read_text(),re.M)[1])
+        io=float(re.search(r'^full avg10=([0-9.]+)',Path('/proc/pressure/io').read_text(),re.M)[1])
+        if available>=2500*1024 and cpu<70 and io<8:return
+        time.sleep(10)
+    raise RuntimeError('VPS pressure did not recover within five minutes')
+
+def run_city(city, api_call:Callable=api, limit=None, pause=.5, guard=None):
+    if guard: guard()
     start=now(); response=api_call('offer-radar?city='+city+'&min_undervalued_pct=0')
     items=response['items']; keys=set(); eligible=[]; counts=collections.Counter(); skipped=[]
     if response.get('total_found')!=len(items): raise ValueError('incomplete_shortlist')
@@ -85,6 +97,7 @@ def run_city(city, api_call:Callable=api, limit=None, pause=.5):
     chosen=eligible[:limit] if limit is not None else eligible
     records=[]; mode_versions={}; snapshot=None
     for row,data in chosen:
+        if guard: guard()
         result=validated_result(api_call('predict',data))
         version=(result['preprocessing_version'], result['snapshot_version'])
         if snapshot is not None and snapshot!=version:raise ValueError('snapshot_changed')
@@ -120,9 +133,9 @@ def save(root, manifest, records, skipped):
     return dest
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('output',type=Path);parser.add_argument('--city',choices=CITIES,action='append');parser.add_argument('--limit',type=int,default=2);parser.add_argument('--full',action='store_true');parser.add_argument('--pause',type=float,default=.5);args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('output',type=Path);parser.add_argument('--city',choices=CITIES,action='append');parser.add_argument('--limit',type=int,default=2);parser.add_argument('--full',action='store_true');parser.add_argument('--pause',type=float,default=.5);parser.add_argument('--resource-guard',action='store_true');args=parser.parse_args()
     if args.limit<1 or args.pause<.25:parser.error('positive sample size and at least 0.25s pause required')
     for city in args.city or CITIES:
-        manifest,records,skipped=run_city(city,limit=None if args.full else args.limit,pause=args.pause)
+        manifest,records,skipped=run_city(city,limit=None if args.full else args.limit,pause=args.pause,guard=wait_resources if args.resource_guard else None)
         save(args.output,manifest,records,skipped);print(json.dumps({k:manifest[k] for k in ('city','limited','counts','mode_versions','records_sha256')},ensure_ascii=False),flush=True)
 if __name__=='__main__':main()
