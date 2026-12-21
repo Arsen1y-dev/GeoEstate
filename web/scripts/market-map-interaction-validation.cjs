@@ -223,7 +223,18 @@ cases('short landscape fullscreen keeps both zoom controls, Exit and credit reac
   await load(p);
   await p.addStyleTag({ content: ':root { --safe-left: 43px; --safe-right: 42px; --safe-bottom: 20px; }' });
   await p.getByText(/17 объявл.*Зон: 1/).filter({visible:true}).waitFor();
-  assert((await p.evaluate(measureMapInBrowser)).freeMapPct >= 70);
+  const coverage = await p.evaluate(measureMapInBrowser);
+  // A 2pp margin above the 70% acceptance floor accommodates different
+  // attribution font metrics without shrinking any touch target.
+  assert(coverage.freeMapPct >= 72, JSON.stringify(coverage));
+  console.log(`COVERAGE short landscape with safe area: ${coverage.freeMapPct}%`);
+  for (const control of [handle(p), visibleRole(p,'button','Фильтры'), visibleRole(p,'button','Легенда карты')]) {
+    assert(await hit(control),'Collapsed sheet control is clipped');
+    assert(await control.evaluate(e=>{
+      const r=e.getBoundingClientRect();
+      return r.width>=43.9 && r.height>=43.9;
+    }),'Collapsed sheet target must remain at least 44px');
+  }
   assert(await p.locator('.market-search input').evaluate(input => {
     const field=input.getBoundingClientRect(), panel=input.closest('.market-search').getBoundingClientRect();
     return field.left >= panel.left - .5 && field.right <= panel.right + .5 && field.height >= 43.9;
@@ -236,6 +247,8 @@ cases('short landscape fullscreen keeps both zoom controls, Exit and credit reac
     visibleRole(p,'button','Выйти из полноэкранного режима'),visibleRole(p,'link','OpenStreetMap contributors')]) assert(await hit(el),'Covered map control');
   await handle(p).press('Escape'); await at(p,'middle');
   await handle(p).press('Escape'); await at(p,'peek');
+  const collapsedHeight=(await sheet(p).boundingBox()).height;
+  assert(collapsedHeight>=51.9 && collapsedHeight<=52.1,'Landscape peek sizing must stay in sync');
   await handle(p).press('Escape');
   assert(await root(p).getAttribute('data-fullscreen')==='false');
   await p.getByRole('navigation',{name:'Основная навигация'}).waitFor();

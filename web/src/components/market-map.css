@@ -217,7 +217,8 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
   .market-canvas {
     --map-pad: .375rem;
     --map-sheet-top-limit: 4.75rem;
-    --map-detent-full: max(72px, min(88%, 100% - var(--map-sheet-top-limit)));
+    --map-peek-height: 72px;
+    --map-detent-full: max(var(--map-peek-height), min(88%, 100% - var(--map-sheet-top-limit)));
     --map-detent-middle: min(var(--map-detent-full), max(104px, 42%));
   }
   html[data-keyboard-open] .market-canvas:not([data-fullscreen=true]) {
@@ -248,7 +249,7 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
   .map-sheet {
     position: absolute; z-index: 660; left: max(.375rem, var(--safe-left)); right: auto;
     bottom: var(--map-credit-space); width: min(19rem, calc(100% - var(--safe-left) - var(--safe-right) - 5.65rem));
-    height: var(--map-drag-height, var(--map-height, 72px)); max-height: calc(100% - var(--map-credit-space));
+    height: var(--map-drag-height, var(--map-height, var(--map-peek-height))); max-height: calc(100% - var(--map-credit-space));
     display: flex; flex-direction: column; overflow: hidden;
     border: 1px solid var(--line); border-radius: 1rem; color: var(--ink); background: var(--surface);
     box-shadow: var(--shadow-float);
@@ -317,6 +318,10 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
 }
 @media (max-width: 767px) and (max-height: 550px) and (orientation: landscape),
        (max-width: 970px) and (max-height: 500px) and (orientation: landscape) {
+  /* The collapsed sheet needs just a single row in landscape. At enlarged
+     text size grow with the rem-based controls instead of clipping them.
+     Keep this value synchronized with peekHeight() in MapSheet.tsx. */
+  .market-canvas { --map-peek-height: max(52px, 3.25rem); }
   .market-search { width: min(15rem, 28%); }
   .market-interaction { flex-direction: row-reverse; }
   .market-legend-popover {
@@ -324,6 +329,9 @@ html.dark .geoestate-basemap { filter: invert(.88) hue-rotate(180deg) saturate(.
     max-height: max(4.5rem, calc(var(--viewport-height) - var(--header-height) - var(--nav-reserve) - 4.35rem));
   }
   .map-sheet { width: min(12rem, 29%); }
+  .map-sheet[data-detent=peek]:not([data-dragging]) {
+    min-width: calc(44px + var(--size-control) + var(--size-control) + .5rem + 2px);
+  }
   .map-sheet[data-detent=middle], .map-sheet[data-detent=full], .map-sheet[data-dragging] { width: min(25rem, 48%); }
 }
 @media (prefers-reduced-motion: no-preference) {

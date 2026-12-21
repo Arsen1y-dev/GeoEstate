@@ -124,7 +124,7 @@ async function checkBaseMap(page) {
 
 (async()=>{
   const browser=await playwright[engine].launch({headless:true,
-    ...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
+    ...(engine==='chromium'&&process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
   try {
     const off=await setup(browser,{width:390,height:844},null);
     try {
