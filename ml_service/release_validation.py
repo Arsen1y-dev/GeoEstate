@@ -217,6 +217,8 @@ def independent_window_preflight(manifest, cohort, *, now=None):
     now = now or datetime.now(timezone.utc)
     if manifest.get('city') not in CITIES:
         raise ValueError('explicit valid city is required')
+    if manifest['city'] in {'moscow','saratov'} and not HASH.fullmatch(str(manifest.get('scope_geometry_sha256') or '')):
+        raise ValueError('regional prospective manifest requires exact scope geometry')
     if manifest.get('h3_resolution',H3_RESOLUTION[manifest['city']]) != H3_RESOLUTION[manifest['city']]:
         raise ValueError('obsolete H3 coverage definition')
     start, end = instant(manifest.get('start')), instant(manifest.get('end_exclusive'))
@@ -334,6 +336,8 @@ def freeze_manifest(destination, *, city, training_cutoff, start, end, artifacts
     required = {'baseline', 'challenger', 'feature_code', 'training_fingerprints'}
     if set(artifacts) != required:
         raise ValueError('all frozen artifacts required')
+    if city in {'moscow','saratov'} and not HASH.fullmatch(str(scope_geometry_sha256 or '')):
+        raise ValueError('regional prospective freeze requires exact scope geometry')
     obj = {'city': city, 'training_cutoff': training_cutoff.isoformat(), 'frozen_at': now.isoformat(),
            'start': start.isoformat(), 'end_exclusive': end.isoformat(),
            'artifacts_sha256': {k: sha256(v) for k,v in artifacts.items()},

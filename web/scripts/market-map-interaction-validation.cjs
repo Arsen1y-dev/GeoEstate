@@ -38,6 +38,68 @@ const load = async (page, parameters = marketURL) => {
 const addDistrict = page => visibleRole(page,'button','Добавить к сравнению').click();
 const mapFetches = requests => requests.filter(u=>u.pathname.startsWith('/api/') && u.pathname.includes('market-map')).length;
 
+for (const colorScheme of ['light','dark']) for (const viewport of [{width:320,height:568},{width:390,height:844},{width:1440,height:900},{width:568,height:320}]) {
+  cases(`Legend and fill ${viewport.width} × ${viewport.height} ${colorScheme}`, {viewport,colorScheme,isMobile:viewport.width<700,hasTouch:viewport.width<700}, async (p,{calls})=>{
+    for (const districts of [false,true]) {
+      await load(p,districts?districtsURL:marketURL);
+      const legend=visibleRole(p,'button','Легенда карты');
+      await legend.waitFor();
+      const shape=p.locator('.market-shape'+(districts?'.market-district':'.market-cell')).first();
+      await shape.waitFor();
+      const opacity=await shape.evaluate(e=>Number(getComputedStyle(e).fillOpacity));
+      assert(opacity<=(colorScheme==='dark'?.35:.7) && opacity>=(colorScheme==='dark'?.29:.6), `Unexpected fill opacity: ${opacity}`);
+      if (viewport.width<700) await at(p,'peek');
+      else await visibleRole(p,'button','Свернуть настройки карты').click();
+      assert(await hit(legend),'Legend must be reachable when inspector is collapsed');
+      assert(await legend.evaluate(e=>{ const r=e.getBoundingClientRect();return r.width>=43.9 && r.height>=43.9; }),'Legend tap target');
+      const count=mapFetches(calls);
+      await legend.focus(); await legend.press('Enter');
+      const region=p.getByRole('region',{name:'Легенда карты',exact:true});
+      await region.waitFor();
+      assert.equal(await legend.getAttribute('aria-expanded'),'true');
+      assert(await hit(region.getByRole('button',{name:'Закрыть легенду'})),'Legend close must be reachable');
+      const rect=await region.boundingBox();
+      assert(rect.x>=0 && rect.x+rect.width<=viewport.width+.5 && rect.y>=0 && rect.y+rect.height<=viewport.height+.5,JSON.stringify(rect));
+      assert(await region.locator('.market-swatch').count()>0);
+      assert(await region.getByRole('button',{name:'Закрыть легенду'}).evaluate(e=>document.activeElement===e),'Focus enters the legend');
+      const ratios=await region.evaluate(el=>{
+        const luminance=s=>s.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+        const b=luminance(getComputedStyle(el).backgroundColor);
+        return [...el.querySelectorAll('h2,.market-muted,.market-swatch,a')].map(e=>{
+          const f=luminance(getComputedStyle(e).color);
+          return (Math.max(f,b)+.05)/(Math.min(f,b)+.05);
+        });
+      });
+      assert(ratios.every(value=>value>=4.5),JSON.stringify(ratios));
+      assert(await p.locator('.map-sheet').evaluate(e=>getComputedStyle(e).transitionDuration==='0s'),'Reduced motion');
+
+      if (process.env.EVIDENCE_OUT) {
+        const fs=require('node:fs');fs.mkdirSync(process.env.EVIDENCE_OUT,{recursive:true});
+        await p.screenshot({path:process.env.EVIDENCE_OUT+`/${name}-${colorScheme}-${viewport.width}x${viewport.height}-${districts?'districts':'zones'}-legend.png`,animations:'disabled'});
+      }
+      await p.keyboard.press('Escape');
+      await region.waitFor({state:'hidden'});
+      assert.equal(await legend.getAttribute('aria-expanded'),'false');
+      assert(await legend.evaluate(e=>document.activeElement===e),'Escape restores focus');
+      if (viewport.width<700) await at(p,'peek');
+      equal(mapFetches(calls),count);
+      if (process.env.EVIDENCE_OUT) await p.screenshot({path:process.env.EVIDENCE_OUT+`/${name}-${colorScheme}-${viewport.width}x${viewport.height}-${districts?'districts':'zones'}-map.png`,animations:'disabled'});
+    }
+  });
+}
+
+cases('empty map does not offer a fictitious color range', {...mobile,fixture:{emptyZones:true}}, async p => {
+  await load(p);
+  const legend=visibleRole(p,'button','Легенда карты');
+  await legend.waitFor();
+  await legend.click();
+  const region=p.getByRole('region',{name:'Легенда карты',exact:true});
+  await region.getByText('Нет зон с данными по выбранным фильтрам.').waitFor();
+  equal(await region.locator('.market-swatch').count(),0);
+  await p.getByRole('button',{name:'Закрыть легенду'}).click();
+  await region.waitFor({state:'hidden'});
+  await at(p,'peek');
+});
 cases('mobile sheet is openable and movable without requests or URL edits', mobile, async (p,{calls}) => {
   await load(p,districtsURL);
   await p.getByText(/30 объявл.*6 районов/).filter({visible:true}).waitFor();
@@ -160,8 +222,19 @@ cases('a district stays exposed, filters are private and a pair comes back after
 cases('short landscape fullscreen keeps both zoom controls, Exit and credit reachable', landscape, async p => {
   await load(p);
   await p.addStyleTag({ content: ':root { --safe-left: 43px; --safe-right: 42px; --safe-bottom: 20px; }' });
-  await p.getByText(/17 объявл.*1 област/).filter({visible:true}).waitFor();
-  assert((await p.evaluate(measureMapInBrowser)).freeMapPct >= 70);
+  await p.getByText(/17 объявл.*Зон: 1/).filter({visible:true}).waitFor();
+  const coverage = await p.evaluate(measureMapInBrowser);
+  // A 2pp margin above the 70% acceptance floor accommodates different
+  // attribution font metrics without shrinking any touch target.
+  assert(coverage.freeMapPct >= 72, JSON.stringify(coverage));
+  console.log(`COVERAGE short landscape with safe area: ${coverage.freeMapPct}%`);
+  for (const control of [handle(p), visibleRole(p,'button','Фильтры'), visibleRole(p,'button','Легенда карты')]) {
+    assert(await hit(control),'Collapsed sheet control is clipped');
+    assert(await control.evaluate(e=>{
+      const r=e.getBoundingClientRect();
+      return r.width>=43.9 && r.height>=43.9;
+    }),'Collapsed sheet target must remain at least 44px');
+  }
   assert(await p.locator('.market-search input').evaluate(input => {
     const field=input.getBoundingClientRect(), panel=input.closest('.market-search').getBoundingClientRect();
     return field.left >= panel.left - .5 && field.right <= panel.right + .5 && field.height >= 43.9;
@@ -174,6 +247,8 @@ cases('short landscape fullscreen keeps both zoom controls, Exit and credit reac
     visibleRole(p,'button','Выйти из полноэкранного режима'),visibleRole(p,'link','OpenStreetMap contributors')]) assert(await hit(el),'Covered map control');
   await handle(p).press('Escape'); await at(p,'middle');
   await handle(p).press('Escape'); await at(p,'peek');
+  const collapsedHeight=(await sheet(p).boundingBox()).height;
+  assert(collapsedHeight>=51.9 && collapsedHeight<=52.1,'Landscape peek sizing must stay in sync');
   await handle(p).press('Escape');
   assert(await root(p).getAttribute('data-fullscreen')==='false');
   await p.getByRole('navigation',{name:'Основная навигация'}).waitFor();
@@ -208,7 +283,7 @@ cases('Engels street-only map keeps archive, no unsupported boundary mode', mobi
 
 cases('future Engels mapped observations still have no invented districts', {...mobile,fixture:{engelsMarket:true}}, async(p,{calls})=>{
   await load(p,'section=map&city=engels&geography=districts');
-  await p.getByText(/17 объявл.*1 област/).filter({visible:true}).waitFor();
+  await p.getByText(/17 объявл.*Зон: 1/).filter({visible:true}).waitFor();
   await handle(p).press('ArrowUp');
   equal(await visibleRole(p,'button','Районы').count(),0);
   assert(calls.some(u=>u.searchParams.get('city')==='engels'&&u.pathname.endsWith('/layers')));

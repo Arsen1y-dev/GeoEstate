@@ -155,7 +155,8 @@ export function useDistrictPolygons(mapRef: RefObject<L.Map|null>, layer: Distri
         const emphasized = id === selected?.cell || pins.some(pin => pin.cell === id);
         const muted = !!(selected || pins.length) && !emphasized;
         return { color: emphasized ? '#1e5ab4' : '#f1f3f5', weight: emphasized ? 3 : 1.3, opacity: muted ? .52 : .9, fillColor: color,
-          fillOpacity: known ? (muted ? .37 : .62) : muted ? .17 : .28 };
+          fillOpacity: known ? (muted ? .37 : .62) : muted ? .17 : .28,
+          className: ['market-shape', 'market-district', !known ? 'market-shape-unknown' : '', muted ? 'market-shape-muted' : '', emphasized ? 'market-shape-emphasis' : ''].filter(Boolean).join(' ') };
       },
       onEachFeature: (item, path) => {
         const row = item as DistrictFeature;

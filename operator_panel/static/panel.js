@@ -108,9 +108,17 @@ function renderSystem(system) {
     const t=o.tls || {};
     find('system').append(fact('HTTPS', ({verified:'Сертификат проверен',unavailable:'Не удалось проверить'}[t.status]||'Нет замера'), t.expires_at?node('span',{},'Действует до ',dateTag(t.expires_at)):null));
     const a=o.airflow || {};
-    find('system').append(fact('Контроль Airflow', ({ok:'Успешно',degraded:'Найдены проблемы'}[a.status]||'Нет замера'),
-      a.generated_at?dateTag(a.generated_at):null,
+    find('system').append(fact('Контроль Airflow', (a.overdue?(a.quality_checked_at?'Срок обновления пропущен — ':'Нет подтверждённого отчёта — '):'')+({ok:'Успешно',degraded:'Найдены проблемы'}[a.status]||'Нет замера'),
+      a.quality_checked_at?node('span',{},'Проверка: ',dateTag(a.quality_checked_at)):null,
+      a.generated_at?node('span',{},'Отчёт: ',dateTag(a.generated_at)):null,
+      a.historical?'Историческая сводка, не текущие очереди.':null,
+      isNum(a.age_seconds)?'Возраст проверки: '+(a.age_seconds>=3600?num(Math.floor(a.age_seconds/3600))+' ч':num(Math.floor(a.age_seconds/60))+' мин'):null,
+      a.expected_local_time?'Расписание: ежедневно, '+a.expected_local_time:null,
+      a.next_deadline_at?node('span',{},'Следующий контроль к ',dateTag(a.next_deadline_at)):null,
+      isNum(a.window_hours)?'Окно: '+num(a.window_hours)+' ч':null,
       ...Object.entries(a.cities||{}).map(([id,row])=>NAMES[id]+': '+num(row.accepted_cards)+' карточек / '+num(row.confirmed_rechecks)+' подтверждений')));
+  }else{
+    find('system').append(fact('Контроль Airflow','Нет данных','Показатели VPS пока недоступны'));
   }
 }
 let reading = false, rendered = false;

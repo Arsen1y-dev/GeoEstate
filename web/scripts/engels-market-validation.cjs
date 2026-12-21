@@ -124,7 +124,7 @@ async function checkBaseMap(page) {
 
 (async()=>{
   const browser=await playwright[engine].launch({headless:true,
-    ...(process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
+    ...(engine==='chromium'&&process.env.CHROME_EXECUTABLE?{executablePath:process.env.CHROME_EXECUTABLE}:{})});
   try {
     const off=await setup(browser,{width:390,height:844},null);
     try {
@@ -183,12 +183,13 @@ async function checkBaseMap(page) {
       await historical.page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
       const archive = historical.page.getByTestId('market-analytics');
       await heading(historical.page,'Архив цен · Энгельс').waitFor();
-      await archive.getByText(/8 архивных объявл.*12 наблюдений/).waitFor();
+      await archive.getByText('Объявлений в архиве',{exact:true}).locator('..').getByText('8',{exact:true}).waitFor();
+      await archive.getByText('Наблюдения цен',{exact:true}).locator('..').getByText('12',{exact:true}).waitFor();
       await archive.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
       assert(await archive.getByTestId('market-trend-chart').isVisible());
       assert.equal(await archive.locator('#engels-december-title').count(),0);
       assert.match(await archive.innerText(),/9 нояб\./);
-      assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
+      assert(!await archive.getByRole('heading',{name:/Первые фиксации|Снижения|Цены по областям карты|Обновление данных/}).count());
       assert(!await archive.getByText(/не снятым к концу периода/).count());
       assert(historical.calls.filter(notMetadata).filter(q=>q.city).every(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
       noWrites(historical.calls); assert.deepEqual(historical.errors,[]);
@@ -274,7 +275,9 @@ async function checkBaseMap(page) {
     try {
       await unrelated.page.goto(new URL('?section=analytics&city=engels',base).href);
       await heading(unrelated.page,'Наблюдения рынка · Энгельс').waitFor();
-      assert(await unrelated.page.getByText(/7 объявл.*без подтверждённого снятия.*12 наблюдений/).isVisible());
+      const unrelatedAnalytics=unrelated.page.getByTestId('market-analytics');
+      await unrelatedAnalytics.getByText(/7 объявл.*без подтверждённого снятия/).waitFor();
+      await unrelatedAnalytics.getByText('Наблюдения цен',{exact:true}).locator('..').getByText('12',{exact:true}).waitFor();
       assert(unrelated.calls.some(q=>q.city==='engels' && q.path.endsWith('/market-analytics')));
       assert.deepEqual(unrelated.errors,[]);
     } finally { await unrelated.page.context().close(); }
@@ -298,11 +301,11 @@ async function checkBaseMap(page) {
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
         // The current archive already includes December. Never add the old standalone sample twice.
-        await page.getByText(/283 архивных объявл/).waitFor();
+        await page.getByTestId('market-analytics').getByText('Объявлений в архиве',{exact:true}).locator('..').getByText('283',{exact:true}).waitFor();
         assert.equal(await page.locator('#engels-december-title').count(),0);
         await page.getByLabel('Период наблюдения').selectOption('7');
         await page.waitForFunction(()=>new URL(location.href).searchParams.get('period')==='7');
-        await page.getByText(/29 архивных объявл/).waitFor();
+        await page.getByTestId('market-analytics').getByText('Объявлений в архиве',{exact:true}).locator('..').getByText('29',{exact:true}).waitFor();
         assert.equal(await page.locator('#engels-december-title').count(),0);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
         assert(!calls.filter(notMetadata).some(q=>q.city || q.path.includes('/locations/')));
@@ -435,11 +438,11 @@ async function checkBaseMap(page) {
         await nav(page,'Карта').click(); await checkBaseMap(page);
         assert(!calls.some(q=>q.path.includes('/market-map/') || q.path.includes('/locations/engels')));
         await nav(page,'Аналитика').click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
-        assert.equal(await page.getByRole('heading',{name:/Статистика по зонам H3/}).count(),0);
+        assert.equal(await page.getByRole('heading',{name:/Цены по областям карты/}).count(),0);
         assert(calls.some(q=>q.city==='engels'&&q.path.endsWith('/market-analytics')&&q.params.get('observation_scope')==='live'));
         await page.getByRole('button',{name:'Архив цен',exact:true}).click(); await heading(page,'Архив цен · Энгельс').waitFor();
         assert.equal(new URL(page.url()).searchParams.get('scope'),'archive');
-        await page.getByText(/283 архивных объявл/).waitFor();
+        await page.getByTestId('market-analytics').getByText('Объявлений в архиве',{exact:true}).locator('..').getByText('283',{exact:true}).waitFor();
         assert.equal(await page.locator('#engels-december-title').count(),0);
         await page.reload(); await heading(page,'Архив цен · Энгельс').waitFor();
         await page.getByRole('button',{name:'Новые наблюдения',exact:true}).click(); await heading(page,'Наблюдения рынка · Энгельс').waitFor();
@@ -487,7 +490,8 @@ async function checkBaseMap(page) {
         await openMapInfo(page);
         await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
         const archive = page.getByTestId('market-analytics');
-        await archive.getByText(/13 архивных объявл.*28 наблюдений/).waitFor();
+        await archive.getByText('Объявлений в архиве',{exact:true}).locator('..').getByText('13',{exact:true}).waitFor();
+        await archive.getByText('Наблюдения цен',{exact:true}).locator('..').getByText('28',{exact:true}).waitFor();
         assert.equal(await archive.locator('#engels-december-title').count(),0);
         assert.equal(new URL(page.url()).searchParams.get('section'),'analytics');
         await page.reload();
@@ -502,7 +506,7 @@ async function checkBaseMap(page) {
           await openDays.press('End');
         }
         await page.getByText(/Сколько квартир сейчас в продаже, неизвестно/).waitFor();
-        assert(!await archive.getByRole('heading',{name:/Появления|Снижения|Статистика по зонам/}).count());
+        assert(!await archive.getByRole('heading',{name:/Первые фиксации|Снижения|Цены по областям карты|Обновление данных/}).count());
         for (const [tab,section,title] of [
           ['Оценка','assessment','Оценка квартиры · Энгельс'],['Карта','map','Карта Энгельса'],
           ['Радар','radar','Радар предложений · Энгельс'],['Избранное','favorites','Избранное · Энгельс'],['О сервисе','about','О сервисе · Энгельс']

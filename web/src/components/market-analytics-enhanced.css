@@ -1,7 +1,21 @@
 .market-analytics-tools { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
 .market-monitoring-counts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem;margin:.75rem 0;}
-.market-monitoring-counts > div,.market-matched-headline {padding:.6rem 0;display:grid;gap:.22rem}
-.market-monitoring-counts strong,.market-matched-headline strong {font-variant-numeric:tabular-nums;font-size:clamp(1.25rem,3vw,1.8rem);font-weight:650;}
-.market-monitoring-counts small,.market-matched-headline small {color:var(--secondary);font-size:.77rem;}
-.market-matched-headline {border-bottom:1px solid var(--line);margin:0 0 .45rem;}
+.market-monitoring-counts > div {padding:.6rem 0;display:grid;gap:.22rem}
+.market-monitoring-counts strong {font-variant-numeric:tabular-nums;font-size:clamp(1.25rem,3vw,1.8rem);font-weight:650;}
+.market-monitoring-counts small {color:var(--secondary);font-size:.77rem;}
 @media (max-width:450px){.market-monitoring-counts{grid-template-columns:1fr;gap:0}.market-monitoring-counts>div+div{border-top:1px solid var(--line)}}
+
+.market-primary-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.35rem .85rem; margin-bottom:.2rem; }
+.market-primary-head h2 { min-width:0; flex:1 1 11rem; margin:0; }
+.market-primary-head .market-report-filter { min-width:0; display:flex; align-items:center; gap:.4rem; }
+.market-primary-head .market-report-filter select { margin:0; width:auto; }
+.market-period-window { margin-top:.5rem; }
+.market-price-changes { display:grid; gap:.3rem; margin-block:.45rem .25rem; padding-block:.4rem; border-block:1px solid var(--line); }
+.market-price-changes > div { min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:.08rem .6rem; }
+.market-price-changes dt { font-weight:580; font-size:.875rem; }
+.market-price-changes dd { text-align:right; }
+.market-price-changes dd strong { font-size:1rem; font-variant-numeric:tabular-nums; }
+.market-price-changes .market-change-context { grid-column:1 / -1; color:var(--secondary); font-size:.8rem; text-align:left; }
+@media (max-width:620px) {
+  .market-primary-head h2 { flex: 1 1 auto; }
+}

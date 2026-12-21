@@ -47,7 +47,7 @@ def airflow():
         p=Path('/var/lib/geoestate-airflow-ops/reports/operational-summary.json')
         with p.open('rb') as f:raw=f.read(65537)
         if len(raw)>65536:return {}
-        obj=json.loads(raw); out={k:obj.get(k) for k in ('generated_at','quality_checked_at','status')}
+        obj=json.loads(raw); out={k:obj.get(k) for k in ('generated_at','quality_checked_at','status','window_hours')}
         out['cities']={k:{field:obj['cities'][k].get(field) for field in ('quality','accepted_cards','confirmed_rechecks','unknown_rechecks')} for k in ('moscow','spb','saratov','engels') if k in obj['cities']};return out
     except (OSError,ValueError,TypeError,KeyError):return {}
 

@@ -41,3 +41,7 @@ docker compose --env-file /etc/geoestate-airflow-ops.env -p geoestate-airflow-op
 Лимит повышен только для нового контейнера: первый VPS-пилот при 512 МиБ показал OOM при одновременной работе планировщика и одной задачи. Отдельный fixture без этого перекрытия пиков проблему не выявил.
 
 Владелец отдельно попросил оставить новому Airflow 1 ГиБ запаса (тот же лимит без дополнительного swap); остальные контейнеры, host swap и тариф не изменяются.
+
+### Snapshot age versus live monitoring
+
+The currently deployed nightly DAG is active and unpaused, at 03:20 Saratov (23:20 UTC the previous day). It is deliberately not a live operational counter. A manual report at 15:34 UTC on December 21, 2026 was still being displayed by fresh five-minute facts snapshots at 19:07 UTC. This was schedule/cached-report semantics, not proof of a stalled scheduler; the scheduled run on December 20 had failed its data quality task and published degraded. Preserve the existing daily resource budget, rather than automatically retrying or increasing frequency on a busy VPS. The operator now reports exact age, quality checked/generated times, accounting window, expected daily 03:20 and next deadline (03:40 Saratov, 20-minute grace). A check older than two hours is historical, not a live queue count, but only a missing report or one older than the most recent required scheduled start is overdue. Invalid/future timestamps are unknown, not current success. This is snapshot freshness, not proof whether a manual or scheduled DAG ran.

@@ -4,10 +4,17 @@ import { ChevronDown, ChevronUp, Maximize, Minimize } from 'lucide-react';
 export type MapDetent = 'peek' | 'middle' | 'full';
 const detents: MapDetent[] = ['peek', 'middle', 'full'];
 export const mobileMap = () => window.matchMedia('(max-width: 767px), (max-width: 970px) and (max-height: 500px)').matches;
+const shortLandscapeMap = () => window.matchMedia('(max-width: 767px) and (max-height: 550px) and (orientation: landscape), (max-width: 970px) and (max-height: 500px) and (orientation: landscape)').matches;
+
+// Synchronized with --map-peek-height in market-map.css. On short screens
+// save vertical space while retaining the 44px controls and text enlargement.
+const peekHeight = () => shortLandscapeMap()
+  ? Math.max(52, 3.25 * parseFloat(getComputedStyle(document.documentElement).fontSize)) : 72;
 
 export function mapSheetHeight(detent: MapDetent, containerHeight: number) {
-  const full = Math.max(72, Math.min(containerHeight * .88, containerHeight - 76));
-  if (detent === 'peek') return 72;
+  const peek = peekHeight();
+  const full = Math.max(peek, Math.min(containerHeight * .88, containerHeight - 76));
+  if (detent === 'peek') return peek;
   return detent === 'full' ? full : Math.min(full, Math.max(104, containerHeight * .42));
 }
 
@@ -31,8 +38,9 @@ export function MapSheet({ detent, onDetent, description, actions, handleRef, ch
     if (!drag || drag.id !== event.pointerId || !sheet.current) return;
     drag.moved ||= Math.abs(event.clientY - drag.y) > 5;
     if (!drag.moved) return;
-    const max = mapSheetHeight('full', sheet.current.parentElement!.clientHeight);
-    const height = Math.min(max, Math.max(72, drag.height + drag.y - event.clientY));
+    const container = sheet.current.parentElement!.clientHeight;
+    const max = mapSheetHeight('full', container);
+    const height = Math.min(max, Math.max(mapSheetHeight('peek', container), drag.height + drag.y - event.clientY));
     drag.samples = [...drag.samples.filter(sample => event.timeStamp - sample.time < 120), { y: event.clientY, time: event.timeStamp }];
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => sheet.current?.style.setProperty('--map-drag-height', `${height}px`));

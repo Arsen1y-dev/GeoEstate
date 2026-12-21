@@ -1,5 +1,7 @@
 import type { MarketAnalyticsResult } from '../types';
-const columns = ['Город','Дата','Неполный день','Наблюдений цены','Медиана ₽/м²','Первых фиксаций в индексе','Снятий в индексе','Парных объявлений к предыдущему дню','Медиана парного изменения %','Циклы мониторинга','Новые ссылки (зарегистрировано)','Новые карточки','Перепроверки','Подтверждённо активные','Подтверждённо снятые','Новые снятия','Изменения цены','Неопределённые'];
+import { CITY_NAMES, cityId } from './cities.mjs';
+const columns = ['Город','Дата','Неполный день','Наблюдений цены','Медиана ₽/м²','Первых фиксаций в индексе','Снятий в индексе','Парных объявлений к предыдущему дню','Медиана парного изменения %','Циклы мониторинга','Новые ссылки (зарегистрировано)','Новые карточки','Перепроверки','Подтверждённо активные','Подтверждённо снятые','Новые снятия','Изменения цены','Неопределённые',
+  'Название города','Режим данных','Период с','Период по','Окно, дней'];
 const quote = (value: string | number | boolean | null | undefined) => {
   // CSV must not execute text formulas in spreadsheet apps. Negative numbers are numeric, not formula strings.
   let text = value == null ? '' : typeof value === 'boolean' ? value ? 'Да' : 'Нет' : String(value);
@@ -13,7 +15,10 @@ function marketRows(data: MarketAnalyticsResult): Cell[][] {
     day.paired_previous_day_count,day.paired_previous_day_median_pct,day.monitoring?.cycles,
     day.monitoring?.new_links,day.monitoring?.new_cards,day.monitoring?.rechecked,
     day.monitoring?.confirmed_active,day.monitoring?.confirmed_removed,day.monitoring?.newly_removed,
-    day.monitoring?.price_changes,day.monitoring?.unknown]));
+    day.monitoring?.price_changes,day.monitoring?.unknown,
+    CITY_NAMES[city.city] ?? city.city,
+    (city.observation_scope ?? data.observation_scope) === 'historical_only' ? 'Архив цен (актуальность не проверялась)' : 'Наблюдения объявлений',
+    data.start,data.end,data.period]));
   return [columns,...rows];
 }
 export function marketCsv(data: MarketAnalyticsResult) {
@@ -22,7 +27,8 @@ export function marketCsv(data: MarketAnalyticsResult) {
 function download(data: MarketAnalyticsResult, body: BlobPart, extension: string, type: string) {
   const url=URL.createObjectURL(new Blob([body],{type}));
   const link=document.createElement('a');
-  link.href=url;link.download=`GeoEstate-${data.start??'market'}-${data.end??'market'}.${extension}`;
+  const scope = data.cities.length === 1 ? cityId(data.cities[0].city) ?? 'market' : 'compare';
+  link.href=url;link.download=`GeoEstate-${scope}-${data.start??'market'}-${data.end??'market'}.${extension}`;
   document.body.append(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 

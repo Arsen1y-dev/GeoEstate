@@ -61,7 +61,7 @@ export function MarketComparison({ selectedCity, period, visible, main }: {
     <summary>Сравнить города</summary>
     {open && <div className="market-compare-content">
       <fieldset className="market-compare-picker">
-        <legend>Добавьте город к сравнению</legend>
+        <legend>Города для сравнения</legend>
         {cityIds.map(city => <label key={city}>
           <input type="checkbox" checked={chosen.includes(city)} disabled={city === selectedCity}
             onChange={event => setAdditional(rows => event.target.checked ? [...rows,city] : rows.filter(row => row !== city))}/>
