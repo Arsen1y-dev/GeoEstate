@@ -88,6 +88,11 @@ def engels_keys(raw: Path) -> set[tuple[str, str]]:
             for line in stream:
                 row = json.loads(line)
                 keys.add((str(row["source"]).strip().lower(), str(row["offer_id"]).strip()))
+    routed = raw.parent / "engels-feed" / "routing.sqlite3"
+    if routed.is_file():
+        import sqlite3
+        with closing(sqlite3.connect(routed.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            keys.update(db.execute("SELECT DISTINCT source,offer_id FROM captures"))
     state = raw.parent / "engels-feed" / "engels-intake"
     if (state / "engels-intake.sqlite3").is_file():
         from pipeline.engels_live.intake import connect, guard_store
