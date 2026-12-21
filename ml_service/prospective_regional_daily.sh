@@ -34,7 +34,7 @@ OUT="$ROOT/snapshots/$STAMP"
 PART="$(mktemp "$ROOT/snapshots/$STAMP.partial.XXXXXX")"
 trap 'rm -f -- "$PART"' EXIT
 # Conservative capacity gate; only read. No upgrade or production restart.
-"${SSH[@]}" 'awk "/MemAvailable:/{if (\$2 < 4194304) exit 1; ok=1} END{if (!ok) exit 1}" /proc/meminfo; test "$(df -Pk / | awk "NR==2{print \$4}")" -gt 10485760; awk "/^some /{split(\$2,a,\"=\");exit !(a[2]<25)}" /proc/pressure/cpu; awk "/^some /{split(\$2,a,\"=\");exit !(a[2]<5)}" /proc/pressure/io' || { echo 'resource guard: no export' >&2; exit 1; }
+"${SSH[@]}" 'set -eu; awk "/MemAvailable:/{if (\$2 < 4194304) exit 1; ok=1} END{if (!ok) exit 1}" /proc/meminfo; test "$(df -Pk / | awk "NR==2{print \$4}")" -gt 10485760; awk "/^some /{split(\$2,a,\"=\");exit !(a[2]<25)}" /proc/pressure/cpu; awk "/^some /{split(\$2,a,\"=\");exit !(a[2]<5)}" /proc/pressure/io' || { echo 'resource guard: no export' >&2; exit 1; }
 "${SSH[@]}" "docker exec -i geoestate-ml-service timeout 180s nice -n 19 python -B - --mode snapshot --city $CITY --data-root /app/data --geometry /app/ml_service/api/district_boundaries/$CITY.geojson --geometry-sha256 $GEOSHA --start $START --end-exclusive $END --as-of $ASOF" < "$ROOT/code/prospective_cohort_extract.py" > "$PART"
 mv "$PART" "$RAW"
 PREVIOUS="$(find "$ROOT/snapshots" -mindepth 2 -maxdepth 2 -name receipt.json -print | sort | tail -1)"
