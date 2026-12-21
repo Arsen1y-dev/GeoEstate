@@ -35,12 +35,55 @@ export function hasMetro(city) {
   return city === 'moscow' || city === 'spb';
 }
 
+const localityToken = value => value.normalize('NFKC').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
+  .replace(/[‐‑‒–—−]/g, '-').replace(/\s+/g, ' ').trim();
+
+const marketNames = new Map(Object.entries(CITY_NAMES).map(([city, name]) => [localityToken(name), city]));
+marketNames.set('санкт петербург', 'spb');
+const regionalCityNames = new Set(['балаково', 'балашов', 'вольск', 'маркс']);
+const regionalSettlements = new Set(['степное', 'пробуждение']);
+const marketLabels = [...marketNames.keys()];
+const regionalLabels = [...marketLabels, ...regionalCityNames];
+const streetStart = /^(?:улица(?: |$)|ул(?:\.| |$)|проспект(?: |$)|пр-кт(?: |$)|переулок(?: |$)|проезд(?: |$)|шоссе(?: |$)|набережная(?: |$))/u;
+const cityPrefix = /^(?:город +|г(?:\. *| +))/u;
+const settlementPrefix = /^(?:(?:рабочий +)?поселок +|пос(?:\. *| +)|пгт(?:\. *| +))/u;
+
+function localityMentions(label, regional) {
+  const known = regional ? regionalLabels : marketLabels;
+  const localities = new Set();
+  // A newline or semicolon may separate localities; a slash is a house part.
+  for (const component of label.split(/[,;\r\n]+/u)) {
+    const normalized = localityToken(component);
+    if (regional && settlementPrefix.test(normalized)) {
+      const locality = normalized.replace(settlementPrefix, '');
+      if (regionalSettlements.has(locality)) localities.add(locality);
+      continue;
+    }
+    const named = normalized.replace(cityPrefix, '');
+    for (const name of known) {
+      if (named === name || named.startsWith(name + ' ') && streetStart.test(named.slice(name.length + 1))) {
+        localities.add(marketNames.get(name) ?? name);
+        break;
+      }
+    }
+  }
+  return localities;
+}
+
+// Address labels can prove a contradiction, not a missing city or a boundary.
+export function cityAddressVerdict(city, label) {
+  if (!cityId(city) || typeof label !== 'string') return 'unknown';
+  const present = localityMentions(label, city === 'saratov' || city === 'engels');
+  if (present.size > 1) return 'conflict';
+  if (!present.size) return 'unknown';
+  return present.has(city) ? 'match' : 'foreign';
+}
+
 export function isEngelsAddress(label) {
-  return label.split(',').some(part => /^(?:город\s+|г\.?\s*)?энгельс(?:$|\s+(?:ул(?:ица)?\.?|проспект|переулок))/iu.test(part.trim()));
+  return cityAddressVerdict('engels', label) === 'match';
 }
 
 export function addressMatchesMarket(city, label) {
-  if (city === 'saratov') return !isEngelsAddress(label);
-  if (city === 'engels') return !label.split(',').some(part => /^(?:город\s+|г\.?\s*)?саратов(?:$|\s)/iu.test(part.trim()));
-  return true;
+  const verdict = cityAddressVerdict(city, label);
+  return verdict === 'match' || verdict === 'unknown';
 }

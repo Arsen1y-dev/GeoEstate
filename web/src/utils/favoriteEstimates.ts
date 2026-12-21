@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { announceAction } from './actionNotice';
 import type { Estimate } from '../types';
 import { isEstimate } from './valuationPresentation';
 import { restoreFavoriteOrder, type FavoritePosition } from './favoriteOrder';
@@ -19,7 +20,7 @@ function favoriteIdentity(item: Estimate, legacy: boolean) {
 
 export const estimateFavoriteKey = (item: Estimate) => favoriteIdentity(item, false);
 
-function decode(value: string | null): FavoriteEstimate[] {
+export function decodeFavoriteEstimates(value: string | null): FavoriteEstimate[] {
   try {
     const result = JSON.parse(value ?? '[]');
     if (!Array.isArray(result)) return empty;
@@ -38,32 +39,45 @@ function decode(value: string | null): FavoriteEstimate[] {
     return decoded;
   } catch { return empty; }
 }
-function initial() { try { return decode(localStorage.getItem(ESTIMATES_STORAGE_KEY)); } catch { return empty; } }
+function initial() { try { return decodeFavoriteEstimates(localStorage.getItem(ESTIMATES_STORAGE_KEY)); } catch { return empty; } }
 let stored = initial();
+let persistedRaw: string | null | undefined;
+try { persistedRaw=localStorage.getItem(ESTIMATES_STORAGE_KEY); }catch{/* Restricted browser storage. */}
+function syncLatest() {
+  try { const raw=localStorage.getItem(ESTIMATES_STORAGE_KEY); if(raw!==persistedRaw){ stored=decodeFavoriteEstimates(raw); persistedRaw=raw; } }
+  catch { /* Keep in-memory state when storage is disabled. */ }
+}
+function persistState() {
+  try { const raw=JSON.stringify(stored); localStorage.setItem(ESTIMATES_STORAGE_KEY,raw); persistedRaw=raw; }
+  catch { /* Keep the current tab's in-memory state. */ }
+}
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(callback => callback());
 
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
-  if (event.key === ESTIMATES_STORAGE_KEY || event.key === null) { stored = decode(event.newValue); notify(); }
+  if (event.key === ESTIMATES_STORAGE_KEY || event.key === null) { syncLatest(); notify(); }
 });
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const useFavoriteEstimates = () => useSyncExternalStore(subscribe, () => stored, () => empty);
 
 export function setEstimateFavorite(estimate: Estimate, saved: boolean) {
+  syncLatest();
   if (!isEstimate(estimate)) return;
   const key = estimateFavoriteKey(estimate);
   const previous = stored.find(entry => entry.key === key);
   if (saved ? previous?.estimate.price === estimate.price && previous != null : previous == null) return;
   const others = stored.filter(entry => entry.key !== key);
   stored = saved ? [{ key, savedAt: Date.now(), estimate }, ...others] : others;
-  try { localStorage.setItem(ESTIMATES_STORAGE_KEY, JSON.stringify(stored)); } catch { /* The current tab still has the saved state. */ }
+  persistState();
   notify();
+  announceAction(saved ? previous ? 'favoriteUpdated' : 'favoriteAdded' : 'favoriteRemoved');
 }
 
 export function undoFavoriteEstimate(entry: FavoriteEstimate, position: FavoritePosition) {
+  syncLatest();
   const restored = restoreFavoriteOrder(stored, entry, position);
   if (restored === stored) return;
   stored = restored;
-  try { localStorage.setItem(ESTIMATES_STORAGE_KEY, JSON.stringify(stored)); } catch { /* Keep in-memory restoration. */ }
+  persistState();
   notify();
 }

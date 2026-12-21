@@ -13,17 +13,14 @@ const sections = {
   anomalies: ['Радар предложений', 'Без свежих объявлений и оценки квартиры нельзя определить, какие предложения дешевле прогноза.'],
   favorites: ['Избранное', 'В архиве Энгельса нет отдельных карточек для сохранения. Избранное других городов осталось на месте.'],
   analytics: ['Аналитика рынка', ''],
-  about: ['О сервисе', 'Для Энгельса доступны улицы и дома на карте OpenStreetMap. Архив показывает цены объявлений, а не сделок.'],
 } as const;
 
 // A historical aggregate is not an address index, listing feed or forecast.
-export function EngelsOverview({ tab, hasArchive, hasLiveMarket, hasMarketMap }: {
-  tab: Exclude<TabId, 'map'>; hasArchive: boolean; hasLiveMarket?: boolean; hasMarketMap?: boolean;
+export function EngelsOverview({ tab, hasArchive }: {
+  tab: Exclude<TabId, 'map' | 'about'>; hasArchive: boolean;
 }) {
   const { actions, meta } = useGeoEstate();
-  const [title, defaultNote] = sections[tab];
-  const note = tab === 'about' && hasLiveMarket ?
-    'В радаре и аналитике показываем наблюдения цен объявлений Энгельса. Это не цены сделок. Проверенной модели оценки для этого города пока нет.' : defaultNote;
+  const [title, note] = sections[tab];
   const summary = meta.engelsArchive?.[90].cities[0];
   const groups = tab === 'calculator' ? engelsRoomGroups(roomArchive, meta.engelsArchive) : undefined;
   return <section className="workspace-width screen engels-overview" aria-labelledby="engels-section" data-testid="engels-overview">
@@ -31,12 +28,10 @@ export function EngelsOverview({ tab, hasArchive, hasLiveMarket, hasMarketMap }:
       <div>
         <h1 id="engels-section">{title}<span className="sr-only sm:not-sr-only"> · Энгельс</span></h1>
         {note && <p>{note}</p>}
-        {tab === 'about' && hasLiveMarket && <p>{hasMarketMap ? 'На карте только объявления с подтверждёнными координатами.' :
-          'Карта показывает улицы и дома. Наблюдения пока не размещаем на карте: координаты не подтверждены.'}</p>}
       </div>
     </header>
     {tab === 'calculator' && <figure className="engels-city-cover">
-      <img src="/residence-engels.webp" width={1200} height={900} alt="Городской пляж Энгельса и жилые дома на берегу Волги" />
+      <img src="/residence-engels-illustration.webp" width={1672} height={941} alt="Иллюстрация Энгельса: современный жилой фасад и вид на Волгу с мостом" />
       <figcaption className="market-note"><EngelsPhotoCredit /></figcaption>
     </figure>}
     {hasArchive ? <section className="market-section" aria-labelledby="engels-history">
@@ -54,9 +49,9 @@ export function EngelsOverview({ tab, hasArchive, hasLiveMarket, hasMarketMap }:
       </table>}
       {summary?.median_ppm2 != null && <p>Медиана в архиве: <strong>{formatNum(summary.median_ppm2)} ₽/м²</strong></p>}
       <p className="market-note">Актуальность объявлений не проверялась. Эти цены не заменяют оценку квартиры.</p>
-    </section> : !hasLiveMarket && <p className="market-note" role="status">{meta.capabilitiesResolved ? 'Архив цен Энгельса недоступен.' : 'Проверяем архив цен…'}</p>}
+    </section> : <p className="market-note" role="status">{meta.capabilitiesResolved ? 'Архив цен Энгельса недоступен.' : 'Проверяем архив цен…'}</p>}
     <div className="flex flex-wrap gap-2">
-      {(hasArchive || hasLiveMarket) && <button type="button" className="control-button" onClick={() => actions.setActiveTab('analytics')}>{hasLiveMarket ? 'Открыть аналитику' : 'Открыть архив цен'}</button>}
+      {hasArchive && <button type="button" className="control-button" onClick={() => actions.setActiveTab('analytics')}>Открыть архив цен</button>}
       <button type="button" className="control-button" onClick={() => actions.setActiveTab('map')}>Карта Энгельса</button>
     </div>
   </section>;

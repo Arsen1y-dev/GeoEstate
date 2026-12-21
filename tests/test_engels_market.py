@@ -48,7 +48,7 @@ class EngelsMarketContract(TestCase):
         self.use(patch.dict('os.environ', {'GEOESTATE_ENABLE_ENGELS': '1', 'GEOESTATE_ANALYTICS_CACHE_DIR': ''}))
         self.client = TestClient(main.app)  # Do not run lifespan or load any models.
         self.addCleanup(self.client.close)
-        self.write_rows('saratov', [listing(10, 'saratov', price=8_000_000), listing(99, 'saratov', price=9_000_000)])
+        self.write_rows('saratov', [listing(10, 'saratov', price=8_000_000, latitude=51.53, longitude=46.02), listing(99, 'saratov', price=9_000_000, latitude=51.53, longitude=46.02)])
         self.data = [
             listing(10, locality='Энгельс', locality_evidence='gar_settlement', coordinate_evidence='gar_address_point'),
             listing(11, address='Энгельс, Тестовая улица, 11'),  # Free text and regional point are not proof.

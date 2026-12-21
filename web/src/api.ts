@@ -16,11 +16,15 @@ const API_BASE = `${BASE_PREFIX}/api/v1`;
 
 async function request(url: string, init?: RequestInit, timeout = 15000): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  const external=init?.signal;
+  const abort=()=>controller.abort();
+  if(external?.aborted) abort(); else external?.addEventListener("abort",abort,{once:true});
+  const timer = setTimeout(abort, timeout);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    external?.removeEventListener("abort",abort);
   }
 }
 
@@ -45,8 +49,9 @@ export async function fetchEngelsCapabilities(): Promise<CityModelSummary> {
   return data;
 }
 
-export async function predictPrice(input: ApartmentInput): Promise<PredictionResult> {
+export async function predictPrice(input: ApartmentInput, signal?: AbortSignal): Promise<PredictionResult> {
   const res = await request(`${API_BASE}/predict`, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -67,8 +72,9 @@ export async function predictPrice(input: ApartmentInput): Promise<PredictionRes
   return data;
 }
 
-export async function explainPrice(input: ApartmentInput): Promise<ExplanationResult> {
+export async function explainPrice(input: ApartmentInput, signal?: AbortSignal): Promise<ExplanationResult> {
   const res = await request(`${API_BASE}/explain`, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),

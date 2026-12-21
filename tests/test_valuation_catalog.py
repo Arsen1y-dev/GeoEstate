@@ -52,7 +52,7 @@ class ValuationCatalogTest(unittest.TestCase):
         self.assertEqual(self.request('building', address='Москва, Тестовая улица, 12с1').json(), {})
 
     def test_local_import_cross_city_and_latest_observation(self):
-        p = self.write('spb', [row(200, address='Санкт-Петербург, Тестовая улица, 12', rooms='0')])
+        p = self.write('spb', [row(200, address='Санкт-Петербург, Тестовая улица, 12', latitude='59.9343', longitude='30.3351', rooms='0')])
         (p / 'actuality_state.jsonl').write_text(json.dumps({'offer_id': '200', 'source': 'yandex',
             'is_closed': True, 'price': 5500000, 'last_checked_at': '2026-12-04T10:00:00+00:00'}) + '\n')
         r = self.request('listing', url='https://realty.yandex.ru/offer/200/?from=ignored')

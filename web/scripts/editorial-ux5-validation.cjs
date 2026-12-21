@@ -60,7 +60,8 @@ const sample = { available:true, unique_offers:8, price_observations:12, paired_
     assert.equal(await page.getByRole('heading',{level:1}).count(),1);
     assert.equal(await page.locator('.price-value').count(),0);
     assert.equal(await page.getByText('Оценка стоимости',{exact:true}).count(),0);
-    await nav.getByRole('button',{name:'О сервисе',exact:true}).click();
+    await page.getByRole('button',{name:'Меню приложения',exact:true}).click();
+    await page.getByRole('dialog',{name:'Меню приложения'}).getByRole('button',{name:'О сервисе',exact:true}).click();
     for(const text of ['Что означает прогноз','Откуда данные','Чего прогноз не обещает']) await page.getByRole('heading',{name:text}).waitFor();
     assert(!await page.getByRole('button',{name:'Обновить данные отчёта'}).isVisible());
     assert.deepEqual(requested,[]);
@@ -99,7 +100,8 @@ const sample = { available:true, unique_offers:8, price_observations:12, paired_
     await page.evaluate(()=>window.releaseChartObservers());
     await tapDay(1);assert.match(await summary.textContent(),/N = 2 · нет медианы/);
     assert.equal(requested.length,apiBeforeTouch);
-    assert.match(await page.locator('.market-trend-dates').innerText(),/Цены объявлений · .+2026/);
+    assert.match(await page.locator('.market-period-row').innerText(),/2026.*дней с медианой/s);
+    assert.deepEqual(await plot.locator('circle[data-city]').evaluateAll(points=>[...new Set(points.map(p=>p.dataset.city))]),['moscow']);
     const method=page.getByText('Как считаем',{exact:true});
     assert(!await page.getByText(/Это цены объявлений, не сделок и не весь рынок/).isVisible());
     await method.click();await page.getByText(/Это цены объявлений, не сделок и не весь рынок/).waitFor();

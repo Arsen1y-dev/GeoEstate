@@ -7,7 +7,7 @@ import re
 import urllib.parse
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .market_city import ENGELS
 
@@ -98,6 +98,16 @@ class ApartmentFeatureInput(BaseModel):
     custom_spatial_metrics: Optional[Dict[str, float]] = Field(None, description="Опциональные готовые геометрии")
 
 
+    @model_validator(mode="after")
+    def consistent_dimensions(self):
+        provided = self.model_fields_set
+        if {"floor","floors_total"} <= provided and self.floor and self.floors_total and self.floor > self.floors_total:
+            raise ValueError("Этаж квартиры выше этажности дома.")
+        if (self.area_living or 0) + (self.area_kitchen or 0) > self.area_total + 0.1:
+            raise ValueError("Проверьте жилую площадь и площадь кухни.")
+        return self
+
+
 class ConfidenceInterval(BaseModel):
     """Совместимый по формату эвристический ценовой диапазон на основе разброса цен в ячейке H3."""
     lower_bound: float
@@ -125,7 +135,14 @@ class SpatialMetricsSummary(BaseModel):
     urban_quality_index: float
 
 
-class PredictionResponse(BaseModel):
+class CalculationVersion(BaseModel):
+    model_version: str | None = None
+    preprocessing_version: str | None = None
+    calculation_id: str | None = None
+    snapshot_version: str | None = None
+
+
+class PredictionResponse(CalculationVersion):
     """Результат предиктивной оценки стоимости объекта недвижимости."""
     input_mode: Literal["quick", "detailed"] = "detailed"
     comparable_count: int = Field(0, description="Число использованных аналогов")
@@ -151,7 +168,7 @@ class ShapFactorContribution(BaseModel):
     impact_direction: str  # "increase" | "decrease" | "neutral"
 
 
-class ExplanationResponse(BaseModel):
+class ExplanationResponse(CalculationVersion):
     """Интерпретация прогноза стоимости квартиры на основе алгоритма TreeSHAP."""
     predicted_price: float
     base_value_rub: float

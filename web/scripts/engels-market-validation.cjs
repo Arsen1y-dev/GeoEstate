@@ -92,9 +92,15 @@ async function setup(browser, viewport, capability, config) {
   return {page,calls,errors};
 }
 
+async function openMapInfo(page) {
+  const toggle=page.getByRole('button',{name:'Развернуть панель карты',exact:true});
+  if (await toggle.isVisible()) await toggle.click();
+}
 async function checkBaseMap(page) {
   await heading(page,'Карта Энгельса').waitFor();
   const map = page.getByTestId('market-map');
+  const close = page.getByRole('button',{name:'Свернуть панель карты',exact:true});
+  if (await close.isVisible()) await page.locator('.map-sheet-handle').press('Home');
   const tile = ([lat,lon],zoom) => {
     const n=2**zoom;
     return '/'+zoom+'/'+Math.floor((lon+180)/360*n)+'/'+Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)+'.png';
@@ -137,9 +143,13 @@ async function checkBaseMap(page) {
     const unavailable=await setup(browser,{width:320,height:568},null,offline);
     try {
       await unavailable.page.goto(new URL('?section=map&city=engels',base).href);
+      await heading(unavailable.page,'Карта Энгельса').waitFor();
+      await openMapInfo(unavailable.page);
       await unavailable.page.getByText('Не удалось загрузить карту улиц.').waitFor();
       offline.tilesOffline=false;
       await unavailable.page.getByRole('button',{name:'Повторить'}).click();
+      const close=unavailable.page.getByRole('button',{name:'Свернуть панель карты',exact:true});
+      if (await close.isVisible()) await close.click();
       await checkBaseMap(unavailable.page);
       assert.deepEqual(unavailable.errors,[]);
     } finally { await unavailable.page.context().close(); }
@@ -153,6 +163,8 @@ async function checkBaseMap(page) {
       await empty.page.getByRole('button',{name:'Смотреть объявления',exact:true}).click();
       await heading(empty.page,'Последние наблюдения').waitFor();
       await nav(empty.page,'Карта').click();
+      await heading(empty.page,'Карта Энгельса').waitFor();
+      await openMapInfo(empty.page);
       await empty.page.getByText('Слой рынка Энгельса пока недоступен.').waitFor();
       assert(!empty.calls.some(q=>q.path.includes('market-map')));
       await nav(empty.page,'Аналитика').click();
@@ -342,8 +354,7 @@ async function checkBaseMap(page) {
           await page.waitForFunction(()=>document.activeElement?.matches('[data-testid=engels-observation]')));
         assert(!calls.slice(marker).some(q=>q.path.endsWith('/offer-radar')));
         await nav(page,'Карта').click(); await heading(page,'Карта рынка').waitFor();
-        await page.getByText(/Границы внутригородских районов Энгельса не подтверждены/).waitFor();
-        assert(await page.getByRole('button',{name:'Районы',exact:true}).isDisabled());
+        assert.equal(await page.getByRole('button',{name:'Районы',exact:true}).count(),0);
         await page.getByRole('button',{name:'Выбрать область в центре'}).click();
         const panel=page.getByTestId('market-map-area');
         await panel.getByRole('link',{name:a,exact:true}).waitFor();
@@ -403,7 +414,7 @@ async function checkBaseMap(page) {
         const cards=page.getByTestId('engels-observation');
         await cards.first().waitFor();
         assert.equal(await cards.count(),20);
-        assert.match(await cards.first().innerText(),/4\s?300\s?000 ₽/);
+        assert.match(await cards.first().innerText(),/4\s?300\s?000[\u0020\u00a0]₽/);
         assert.match(await cards.first().innerText(),/Комнаты не указаны/);
         assert.equal(await page.getByRole('button',{name:'На карте',exact:true}).count(),0);
         assert.equal(await page.getByText(/Прогноз модели|Оценить квартиру/).count(),0);
@@ -436,8 +447,9 @@ async function checkBaseMap(page) {
         await nav(page,'Оценка').click(); await noForecast(page).waitFor();
         const photo = page.locator('.price-scene[data-city=engels] .price-photo');
         assert(await photo.isVisible());
-        assert.match(await photo.evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/residence-engels.webp/);
-        assert.equal(await page.getByRole('link',{name:'CC BY-SA 4.0'}).count(),1);
+        assert.match(await photo.evaluate(el=>getComputedStyle(el,'::before').backgroundImage),/\/residence-engels-illustration\.webp["']?\)$/);
+        await page.getByText('Сгенерированная иллюстрация, не фотография объекта.',{exact:true}).waitFor();
+        assert.equal(await page.getByRole('link',{name:'CC BY-SA 4.0'}).count(),0);
         assert.equal(await page.locator('#calc-area, #calc-location, #calc-seller-price').count(),0);
         await page.locator('#calc-listing-url').fill(observations[0].url);
         await page.getByRole('button',{name:'Найти объявление'}).click();
@@ -472,6 +484,7 @@ async function checkBaseMap(page) {
         await noForecast(page).waitFor();
         await page.getByRole('button',{name:'Карта Энгельса'}).click();
         await checkBaseMap(page);
+        await openMapInfo(page);
         await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
         const archive = page.getByTestId('market-analytics');
         await archive.getByText(/13 архивных объявл.*28 наблюдений/).waitFor();
@@ -494,12 +507,15 @@ async function checkBaseMap(page) {
           ['Оценка','assessment','Оценка квартиры · Энгельс'],['Карта','map','Карта Энгельса'],
           ['Радар','radar','Радар предложений · Энгельс'],['Избранное','favorites','Избранное · Энгельс'],['О сервисе','about','О сервисе · Энгельс']
         ]) {
-          await nav(page,tab).click();
+          if (section === 'about') {
+            await page.getByRole('button',{name:'Меню приложения',exact:true}).click();
+            await page.getByRole('dialog',{name:'Меню приложения'}).getByRole('button',{name:tab,exact:true}).click();
+          } else await nav(page,tab).click();
           await heading(page,title).waitFor();
           assert.equal(new URL(page.url()).searchParams.get('section'),section);
           assert.equal(new URL(page.url()).searchParams.get('city'),'engels');
           assert(!await page.locator('#calc-area, #calc-location, #calc-listing-url, [data-testid="favorite-offer"]').count());
-          if (section==='map') await checkBaseMap(page);
+          if (section==='map') { await checkBaseMap(page); await openMapInfo(page); }
           await page.getByRole('button',{name:'Открыть архив цен',exact:true}).click();
           await heading(page,'Архив цен · Энгельс').waitFor();
         }

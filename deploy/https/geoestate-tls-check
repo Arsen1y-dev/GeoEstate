@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+timeout 15 openssl s_client -connect 127.0.0.1:443 -verify_ip 95.170.96.134 -verify_return_error -CApath /etc/ssl/certs -showcerts </dev/null >"$out" 2>/dev/null
+openssl x509 -in "$out" -noout -checkend 172800
+printf 'GeoEstate served certificate: '; openssl x509 -in "$out" -noout -enddate

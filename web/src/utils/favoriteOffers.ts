@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { announceAction } from './actionNotice';
 import type { ListingSnapshot, MarketListingTarget, RadarOffer } from '../types';
 import { CITIES, externalOfferUrl, isRadarOffer, mapCoordinates, offerKey, radarTimestampLabel, SOURCE_NAMES } from './radar';
 import { addressMatchesMarket } from './cities.mjs';
@@ -16,7 +17,7 @@ export type FavoriteOffer = { key: string; savedAt: number; offer: SavedListing;
 function isSavedListing(offer: SavedListing, city: string) {
   if (!('market_only' in offer)) return isRadarOffer(offer, city);
   return offer.market_only === true && city === 'engels' && offer.city === city && typeof offer.address === 'string'
-    && !!offer.address.trim() && addressMatchesMarket(city, offer.address) && /^\d{1,32}$/.test(offer.offer_id)
+    && !!offer.address.trim() && /^\d{1,32}$/.test(offer.offer_id)
     && !!externalOfferUrl(offer.url) && (offer.latitude == null && offer.longitude == null || !!mapCoordinates(offer, city))
     && !!radarTimestampLabel(offer.price_observed_at, city) && Date.parse(offer.price_observed_at) <= Date.now()
     && offer.is_closed === false && Number.isFinite(offer.actual_price) && offer.actual_price > 0
@@ -30,11 +31,11 @@ export function marketFavorite(row: ListingSnapshot, includePoint = true): Marke
   const offer: MarketOnlyOffer = { market_only:true, city:'engels', source:row.source, offer_id:row.offer_id,
     address:row.address, url:row.url, actual_price:row.price, is_closed:false, rooms:row.rooms ?? null, area_total:row.area_total,
     latitude:includePoint ? row.latitude ?? undefined : undefined, longitude:includePoint ? row.longitude ?? undefined : undefined, price_observed_at:row.observed_at };
-  return isSavedListing(offer,'engels') ? offer : undefined;
+  return isSavedListing(offer,'engels') && addressMatchesMarket('engels', offer.address) ? offer : undefined;
 }
 const empty: FavoriteOffer[] = [];
 
-function decode(value: string | null): FavoriteOffer[] {
+export function decodeFavoriteOffers(value: string | null): FavoriteOffer[] {
   try {
     const result = JSON.parse(value ?? '[]');
     if (!Array.isArray(result)) return empty;
@@ -50,39 +51,55 @@ function decode(value: string | null): FavoriteOffer[] {
   } catch { return empty; }
 }
 
-function initial() { try { return decode(localStorage.getItem(STORAGE_KEY)); } catch { return empty; } }
+function initial() { try { return decodeFavoriteOffers(localStorage.getItem(STORAGE_KEY)); } catch { return empty; } }
 let stored = initial();
+let persistedRaw: string | null | undefined;
+try { persistedRaw=localStorage.getItem(STORAGE_KEY); }catch{/* Restricted browser storage. */}
+function syncLatest() {
+  try { const raw=localStorage.getItem(STORAGE_KEY); if(raw!==persistedRaw){ stored=decodeFavoriteOffers(raw); persistedRaw=raw; } }
+  catch { /* Keep in-memory state when storage is disabled. */ }
+}
+function persistState() {
+  try { const raw=JSON.stringify(stored); localStorage.setItem(STORAGE_KEY,raw); persistedRaw=raw; }
+  catch { /* Keep the current tab's in-memory state. */ }
+}
+let externalRevision=0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(fn => fn());
 
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
-  if (event.key === STORAGE_KEY || event.key === null) { stored = decode(event.newValue); emit(); }
+  if (event.key === STORAGE_KEY || event.key === null) { const before=stored.map(row=>row.key).sort().join("|"); syncLatest(); if(before!==stored.map(row=>row.key).sort().join("|")) externalRevision++; emit(); }
 });
 
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+export const useFavoriteOfferSyncRevision=()=>useSyncExternalStore(subscribe,()=>externalRevision,()=>0);
 export const useFavoriteOffers = () => useSyncExternalStore(subscribe, () => stored, () => empty);
 
 export function setOfferFavorite(offer: SavedListing, fallbackCity: string, saved: boolean) {
+  syncLatest();
   const city = offer.city || fallbackCity;
-  if (!CITIES.has(city) || !Object.prototype.hasOwnProperty.call(SOURCE_NAMES, offer.source ?? '') || !isSavedListing(offer, city)) return;
+  if (!CITIES.has(city) || !Object.prototype.hasOwnProperty.call(SOURCE_NAMES, offer.source ?? '') || !isSavedListing(offer, city) || saved && !addressMatchesMarket(city, offer.address)) return;
   const key = offerKey(offer, city);
   if (stored.some(entry => entry.key === key) === saved) return;
   const normalized = 'market_only' in offer ? offer : { ...offer, city };
   stored = saved ? [{ key, savedAt: Date.now(), offer: normalized }, ...stored] : stored.filter(entry => entry.key !== key);
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* Keep state in this tab if storage is blocked. */ }
+  persistState();
   emit();
+  announceAction(saved ? 'favoriteAdded' : 'favoriteRemoved');
 }
 
 export function undoFavoriteOffer(entry: FavoriteOffer, position: FavoritePosition) {
+  syncLatest();
   const restored = restoreFavoriteOrder(stored, entry, position);
   if (restored === stored) return;
   stored = restored;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* Keep in-memory restoration. */ }
+  persistState();
   emit();
 }
 
 export function saveFavoriteReviews(updates: { key: string; savedAt: number; anchor: FavoriteReviewAnchor }[]) {
   if (!updates.length) return;
+  syncLatest();
   const byKey = new Map(updates.map(update => [update.key, update]));
   let changed = false;
   const next = stored.map(entry => {
@@ -95,6 +112,6 @@ export function saveFavoriteReviews(updates: { key: string; savedAt: number; anc
   });
   if (!changed) return;
   stored = next;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stored)); } catch { /* Current tab still retains the review. */ }
+  persistState();
   emit();
 }

@@ -5,24 +5,34 @@ import { runWithViewTransition } from '../components/ViewTransition';
 
 import { cityId, readDashboardRoute, routeSearch, validFilters, type DashboardRoute, type FilterQuery, type NavigationDetails, type OfferTrail, type TabId } from '../utils/dashboardRoute';
 import { CITY_NAMES, cityForecastAvailable } from '../utils/cities.mjs';
+import { useRouteScroll, type RouteChange } from '../utils/useRouteScroll';
 import { saveRadarBudget } from '../utils/valuationIntent';
 import { fetchEngelsArchive, type EngelsArchive } from '../utils/engelsArchive';
 export type { TabId } from '../utils/dashboardRoute';
 
 const routeKey = (tab: TabId, city: string) => `${tab}:${city}`;
 const EMPTY_FILTERS: FilterQuery = {};
-const districtRouteKey = (city: string) => 'geoestate-district-filters-v1:' + city;
+const cityPreference = 'geoestate-city';
+const filterKey = (tab: TabId, city: string) => 'geoestate-filters-v1:' + routeKey(tab, city);
 
-// A link and browser history always win. Use these public filters only when
-// returning via the Map tab after a reload on another section or city.
-function districtFilters(city: string) {
+// URL and browser history always win. Only whitelist public, city-scoped
+// filters for returning via a tab after a reload on a different section.
+function storedFilters(tab: TabId, city: string) {
   try {
-    const filters = validFilters('map', new URLSearchParams(sessionStorage.getItem(districtRouteKey(city)) ?? ''));
-    if (filters.geography === 'districts') return filters;
-  } catch { /* The in-memory cache still works. */ }
-  return EMPTY_FILTERS;
+    const saved = sessionStorage.getItem(filterKey(tab, city)) ??
+      (tab === 'map' ? sessionStorage.getItem('geoestate-district-filters-v1:' + city) : null);
+    const filters = validFilters(tab, new URLSearchParams(saved ?? ''));
+    if (city !== 'engels') delete filters.scope;
+    return filters;
+  } catch { return EMPTY_FILTERS; }
 }
-const loadRoute = () => readDashboardRoute(window.location.search, window.history.state);
+function loadRoute() {
+  const route = readDashboardRoute(window.location.search, window.history.state);
+  if (!window.location.search) {
+    try { route.city = cityId(localStorage.getItem(cityPreference)) ?? route.city; } catch { /* Default city. */ }
+  }
+  return route;
+}
 
 /**
  * Structured Context Interface following /vercel-composition-patterns:
@@ -32,7 +42,7 @@ export interface GeoEstateContextValue {
   state: {
     activeTab: TabId;
     selectedCity: string;
-    isDarkMode: boolean;
+    connection: 'checking' | 'online' | 'offline';
     isBackendHealthy: boolean;
     prefillData: ValuationPrefill | null;
     route: DashboardRoute;
@@ -41,7 +51,6 @@ export interface GeoEstateContextValue {
   actions: {
     setActiveTab: (tab: TabId) => void;
     setSelectedCity: (city: string) => void;
-    toggleDarkMode: () => void;
     openInCalculator: (preset: ValuationPrefill, trail?: OfferTrail) => void;
     openInMap: (city: string, details?: NavigationDetails) => void;
     openRadarBudget: (budget: number) => void;
@@ -63,47 +72,43 @@ export interface GeoEstateContextValue {
 
 export const GeoEstateContext = createContext<GeoEstateContextValue | null>(null);
 
-const THEME_STORAGE_KEY = 'geoestate-theme';
-
-function initialDarkMode() {
-  let savedTheme: string | null = null;
-  try { savedTheme = localStorage.getItem(THEME_STORAGE_KEY); } catch { /* Storage can be blocked. */ }
-  if (savedTheme === 'light' || savedTheme === 'dark') return savedTheme === 'dark';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
 export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [route, setRoute] = useState(loadRoute);
   const routeRef = useRef(route);
   const filterCache = useRef<Record<string, FilterQuery>>({ [routeKey(route.tab, route.city)]: route.filters });
   const activeTab = route.tab, selectedCity = route.city;
+  const prepareScroll = useRouteScroll(route);
   useEffect(() => {
-    if (route.tab !== 'map') return;
+    try { localStorage.setItem(cityPreference, selectedCity); } catch { /* Restricted storage. */ }
+  }, [selectedCity]);
+  useEffect(() => {
     try {
-      const key = districtRouteKey(route.city);
-      if (route.filters.geography === 'districts') {
-        sessionStorage.setItem(key, new URLSearchParams(validFilters('map', route.filters)).toString());
-      } else sessionStorage.removeItem(key);
-    } catch { /* Restricted session storage. */ }
-  }, [route]);
-  const applyRoute = useCallback((next: DashboardRoute, write?: 'push' | 'replace') => {
+      const key = filterKey(route.tab, route.city);
+      const query = new URLSearchParams(validFilters(route.tab, route.filters)).toString();
+      if (query) sessionStorage.setItem(key, query);
+      else sessionStorage.removeItem(key);
+      if (route.tab === 'map') sessionStorage.removeItem('geoestate-district-filters-v1:' + route.city);
+    } catch { /* The in-memory cache still works. */ }
+  }, [route.tab, route.city, route.filters]);
+  const applyRoute = useCallback((next: DashboardRoute, write?: RouteChange) => {
+    const geoestateEntry = prepareScroll(routeRef.current, next, write);
     routeRef.current = next;
     filterCache.current[routeKey(next.tab, next.city)] = next.filters;
     if (write) {
       const current = window.history.state;
-      const history = { ...(current && typeof current === 'object' ? current : {}), geoestate: next.details };
+      const history = { ...(current && typeof current === 'object' ? current : {}), geoestate: next.details, geoestateEntry };
       const url = write === 'replace' ? undefined : routeSearch(next);
-      if (write === 'push') window.history.pushState(history, '', url);
+      if (write !== 'replace') window.history.pushState(history, '', url);
       else window.history.replaceState(history, '');
     }
     setRoute(next);
-  }, []);
-  const navigate = useCallback((tab: TabId, city: string, details: NavigationDetails = {}, restoreFilters?: FilterQuery) => {
+  }, [prepareScroll]);
+  const navigate = useCallback((tab: TabId, city: string, details?: NavigationDetails, restoreFilters?: FilterQuery) => {
     const current = routeRef.current;
-    const filters = restoreFilters ?? filterCache.current[routeKey(tab, city)] ?? (tab === 'map' ? districtFilters(city) : EMPTY_FILTERS);
-    const next = { tab, city, filters, details };
-    if (tab === current.tab && city === current.city && JSON.stringify(details) === JSON.stringify(current.details)) return;
-    applyRoute(next, 'push');
+    const filters = restoreFilters ?? filterCache.current[routeKey(tab, city)] ?? storedFilters(tab, city);
+    const next = { tab, city, filters, details: details ?? {} };
+    if (tab === current.tab && city === current.city && JSON.stringify(next.details) === JSON.stringify(current.details)) return;
+    applyRoute(next, details ? 'push' : 'section');
   }, [applyRoute]);
   useEffect(() => {
     const canonicalize = (next: DashboardRoute) => {
@@ -111,8 +116,8 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const clean = routeSearch(next);
       const oldHash = window.location.hash;
       const hash = oldHash === '#main-content' ? oldHash : '';
-      if ((current && current !== clean) || oldHash !== hash) {
-        window.history.replaceState(window.history.state, '', (current ? clean : window.location.pathname) + hash);
+      if (current !== clean || oldHash !== hash) {
+        window.history.replaceState(window.history.state, '', clean + hash);
       }
     };
     canonicalize(routeRef.current);
@@ -125,7 +130,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
   }, [applyRoute]);
-  const [isDarkMode, setIsDarkMode] = useState(initialDarkMode);
+  const [connection, setConnection] = useState<'checking' | 'online' | 'offline'>('checking');
   const [isBackendHealthy, setIsBackendHealthy] = useState<boolean>(false);
   const [prefillData, setPrefillData] = useState<ValuationPrefill | null>(null);
   const [generalInfo, setGeneralInfo] = useState<ModelInfo | null>(null);
@@ -145,19 +150,16 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [staticEngels, setStaticEngels] = useState<EngelsArchive>();
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDarkMode);
-  }, [isDarkMode]);
-
-  useEffect(() => {
     let mounted = true;
     const verifyHealth = async () => {
       try {
         const res = await checkHealth();
         if (mounted) {
+          setConnection(res.status === 'healthy' || res.status === 'ok' ? 'online' : 'offline');
           setIsBackendHealthy((res.status === 'healthy' || res.status === 'ok') && res.model_loaded);
         }
       } catch {
-        if (mounted) setIsBackendHealthy(false);
+        if (mounted) { setConnection('offline'); setIsBackendHealthy(false); }
       }
     };
 
@@ -203,26 +205,20 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const cityLabels = CITY_NAMES;
 
   const setActiveTab = useCallback((tab: TabId) => {
-    if (tab === routeRef.current.tab) return;
-    runWithViewTransition('tab-fade', () => {
-      setPrefillData(null);
-      navigate(tab, routeRef.current.city);
-    });
+    if (tab === routeRef.current.tab) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' });
+      return;
+    }
+    setPrefillData(null);
+    navigate(tab, routeRef.current.city);
   }, [navigate]);
 
   const setSelectedCity = useCallback((city: string) => {
     if (!cityId(city) || city === routeRef.current.city) return;
-    runWithViewTransition('tab-fade', () => {
-      setPrefillData(null);
-      navigate(routeRef.current.tab, city);
-    });
+    setPrefillData(null);
+    navigate(routeRef.current.tab, city);
   }, [navigate]);
-
-  const toggleDarkMode = useCallback(() => {
-    const next = !isDarkMode;
-    try { localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light'); } catch { /* Apply for this page only. */ }
-    setIsDarkMode(next);
-  }, [isDarkMode]);
 
   const openInCalculator = useCallback((preset: ValuationPrefill, trail?: OfferTrail) => {
     runWithViewTransition('nav-forward', () => {
@@ -292,7 +288,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       state: {
         activeTab,
         selectedCity,
-        isDarkMode,
+        connection,
         isBackendHealthy,
         prefillData,
         route,
@@ -301,7 +297,6 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actions: {
         setActiveTab,
         setSelectedCity,
-        toggleDarkMode,
         openInCalculator,
         openInMap,
         openRadarBudget,
@@ -323,7 +318,7 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [
       activeTab,
       selectedCity,
-      isDarkMode,
+      connection,
       isBackendHealthy,
       prefillData,
       route,
@@ -334,7 +329,6 @@ export const GeoEstateProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       engelsArchive,
       setActiveTab,
       setSelectedCity,
-      toggleDarkMode,
       openInCalculator,
       openInMap,
       openRadarBudget,

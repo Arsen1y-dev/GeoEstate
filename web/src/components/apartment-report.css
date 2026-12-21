@@ -3,12 +3,12 @@
 .apartment-report-trigger, .apartment-report-toolbar .control-button { min-height: 2.75rem; }
 .apartment-report {
   position: fixed;
-  inset: 0;
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   margin: auto;
   width: min(42rem, calc(100% - 1.25rem));
-  max-width: none;
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - 1.25rem);
   max-height: min(90vh, 52rem);
-  max-height: min(90dvh, 52rem);
+  max-height: min(var(--viewport-height) - var(--safe-top) - var(--safe-bottom) - 1.25rem, 52rem);
   overscroll-behavior: contain;
   overflow: auto;
   padding: 0;

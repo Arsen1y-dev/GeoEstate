@@ -20,7 +20,7 @@ MAX_LINE_BYTES = 4 * 1024 * 1024
 @lru_cache(maxsize=1)
 def algorithm():
     digest = hashlib.sha256(f'{SCHEMA}/{version("h3")}'.encode())
-    for module in ('analytics_snapshot', 'market_analytics', 'market_map', 'radar_readonly', 'valuation_catalog'):
+    for module in ('analytics_snapshot', 'offer_quality', 'market_analytics', 'market_map', 'radar_readonly', 'valuation_catalog'):
         digest.update(content_digest(Path(__file__).with_name(module + '.py')))
     return digest.hexdigest()
 

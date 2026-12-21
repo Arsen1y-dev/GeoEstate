@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh GeoEstate operator service observations
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target

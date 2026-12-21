@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-CITIES = ("moscow", "spb", "saratov")
+CITIES = ("moscow", "spb", "saratov", "engels")
 MAX_BYTES = 65536
 MAX_REPORT_AGE_SECONDS = 3600
 

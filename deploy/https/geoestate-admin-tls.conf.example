@@ -1,0 +1,13 @@
+server {
+    listen 443 ssl default_server;
+    server_name 95.170.96.134;
+    ssl_certificate /etc/letsencrypt-geoestate/live/95.170.96.134/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt-geoestate/live/95.170.96.134/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    include /etc/nginx/geoestate-admin.inc;
+    location / { return 404; }
+}

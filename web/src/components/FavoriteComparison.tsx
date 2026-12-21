@@ -5,7 +5,7 @@ import { formatDecimal, formatRub } from '../utils/format';
 import { CITY_NAMES } from '../utils/marketSections';
 
 export type CompareRow = { key: string; label: string; city: string; rooms: number | null; area: number;
-  price: number; type: 'offer'|'estimate'; day: string | null; recorded?: number | null; seller?: number; source?: string };
+  price: number; type: 'offer'|'estimate'; day: string | null; availabilityLabel?: string; recorded?: number | null; seller?: number; source?: string };
 
 export function FavoriteComparison({ rows, onClose, onClear }: { rows: CompareRow[]; onClose: () => void; onClear: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -49,6 +49,7 @@ export function FavoriteComparison({ rows, onClose, onClear }: { rows: CompareRo
             </td>)}</tr>
             <tr><th scope="row">Цена за м²</th>{rows.map(row => <td key={row.key}>{row.area > 0 ? `${formatRub(row.price / row.area)} / м²` : '—'}</td>)}</tr>
             <tr><th scope="row">Дата значения</th>{rows.map(row => <td key={row.key}>{row.day ?? 'Нет даты'}<small>{row.type === 'offer' ? 'Наблюдение' : 'Расчёт'}</small></td>)}</tr>
+            {rows.some(row=>row.type==='offer') && <tr><th scope="row">Статус</th>{rows.map(row=><td key={row.key}>{row.availabilityLabel??'—'}</td>)}</tr>}
             {rows.some(row => row.recorded != null) && <tr><th scope="row">Последняя записанная цена</th>
               {rows.map(row => <td key={row.key}>{row.recorded != null ? formatRub(row.recorded) : '—'}</td>)}</tr>}
             {rows.some(row => row.seller != null) && <tr><th scope="row">Цена продавца в расчёте</th>

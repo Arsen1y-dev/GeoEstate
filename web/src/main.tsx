@@ -4,6 +4,7 @@ import App from './App';
 import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
 import 'leaflet/dist/leaflet.css';
 import './index.css';
+import './components/navigation.css';
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

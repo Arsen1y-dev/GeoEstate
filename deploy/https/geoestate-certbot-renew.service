@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew GeoEstate IP TLS certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/opt/geoestate-certbot/bin/certbot renew --non-interactive --config-dir /etc/letsencrypt-geoestate --work-dir /var/lib/letsencrypt-geoestate --logs-dir /var/log/letsencrypt-geoestate --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"
+ExecStartPost=/usr/local/sbin/geoestate-tls-check

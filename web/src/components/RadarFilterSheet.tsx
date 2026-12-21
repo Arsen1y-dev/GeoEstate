@@ -9,10 +9,10 @@ export const radarBoundsFields = [['minPrice', 'Бюджет от', '₽'], ['ma
 
 export function RadarDateAndBounds({ value, onChange }: { value: RadarFilters; onChange: (value: RadarFilters) => void }) {
   return <>
-    {radarBoundsFields.map(([key,label,unit]) => <label key={key} className="offer-filter-field">{label}<span> · {unit}</span>
-      <input aria-label={label} type="number" min="0" step="any" value={value[key]} onChange={event => onChange({ ...value, [key]: event.target.value })} />
+    {radarBoundsFields.map(([key,label,unit]) => <label key={key} className="offer-filter-field"><span>{label} · {unit}</span>
+      <input aria-label={label} type="number" inputMode="decimal" min="0" step="any" value={value[key]} onChange={event => onChange({ ...value, [key]: event.target.value })} />
     </label>)}
-    <label className="offer-filter-field">Тип даты<select value={value.dateType}
+    <label className="offer-filter-field radar-sheet-wide">Тип даты<select value={value.dateType}
       onChange={event => onChange({ ...value, dateType: event.target.value as RadarFilters['dateType'] })}>
       <option value="publication">Дата публикации</option><option value="first">Первая фиксация</option>
     </select></label>
@@ -27,16 +27,16 @@ export function RadarQuickFields({ value, onChange }: { value: RadarControls; on
       <button type="button" aria-pressed={!value.includeArchive} onClick={() => onChange({ includeArchive:false })}>Не снятые</button>
       <button type="button" aria-pressed={value.includeArchive} onClick={() => onChange({ includeArchive:true })}>С архивом</button>
     </div>
-    <label className="offer-filter-field">Ниже оценки модели<select id="filter-discount" value={value.discount}
+    <label className="offer-filter-field">Ниже оценки<select id="filter-discount" value={value.discount}
       onChange={event => onChange({ discount:Number(event.target.value) })}>
       {[10,15,20,25,30,40,50].map(pct => <option value={pct} key={pct}>От {pct}%</option>)}
     </select></label>
     <label className="offer-filter-field">Комнаты<select id="filter-rooms" value={value.rooms} onChange={event => onChange({rooms:event.target.value})}>
       <option value="all">Любые</option><option value="0">Студия</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4 и более</option>
     </select></label>
-    <label className="offer-filter-field">Сортировка<select id="filter-sort" value={value.sort} onChange={event => onChange({sort:event.target.value})}>
-      <option value="discount">Больше разница с оценкой</option><option value="profit">Больше разница в ₽</option>
-      <option value="price">Сначала дешевле</option><option value="drop">Больше снижение цены</option>
+    <label className="offer-filter-field radar-sheet-wide">Сортировка<select id="filter-sort" value={value.sort} onChange={event => onChange({sort:event.target.value})}>
+      <option value="discount">Разница с оценкой, %</option><option value="profit">Разница с оценкой, ₽</option>
+      <option value="price">Сначала дешевле</option><option value="drop">Сильнее подешевели</option>
     </select></label>
   </>;
 }
@@ -81,8 +81,8 @@ export function RadarFilterSheet({ initial, onApply, onReset, onRefresh, onClose
       </div>
       <footer className="radar-sheet-footer">
         {error && <p role="alert" className="offer-filter-error">{error}</p>}
-        <button type="button" className="link-action" onClick={onReset}>Сбросить фильтры</button>
-        <button type="submit" className="estimate-button">Применить фильтры</button>
+        <button type="button" className="link-action" onClick={onReset} aria-label="Сбросить фильтры">Сбросить</button>
+        <button type="submit" className="estimate-button" aria-label="Применить фильтры">Применить</button>
       </footer>
     </form>
   </dialog>;

@@ -1,13 +1,11 @@
 'use strict';
 
 const NAMES = {moscow:'Москва', spb:'Санкт-Петербург', saratov:'Саратов', engels:'Энгельс'};
-const CITY_STATES = {awaiting_approved_feed:'Нет разрешённого канала', waiting_for_delivery:'Ожидание пакета',
-  already_staged:'Повтор пакета', staged_private:'Пакет принят', no_eligible_observations:'Нет новых наблюдений',
-  current:'Цикл свежий', empty_queue:'Очередь пуста', stale:'Цикл просрочен',
+const CITY_STATES = {current:'Цикл свежий', empty_queue:'Очередь пуста', stale:'Цикл просрочен',
   paused:'Пауза', blocked:'Доступ ограничен', failed:'Ошибка цикла', unknown:'Нет замера'};
 const STEP_STATES = {blocked:'Доступ ограничен', deferred_source_blocked:'Отложено из-за блока', temporary_error:'Временная ошибка',
   failed:'Ошибка', inconsistent:'Числа не согласованы', unavailable:'Выдача не открылась', stopped:'Остановлено', empty_queue:'Очередь пуста',
-  no_confirmed_cards:'Ссылки из выдачи не подтверждены', deferred_source:'Отложено', skipped_locked:'Занят профиль',
+  awaiting_approved_feed:'Нет подтверждённого канала пополнения', waiting_for_delivery:'Ожидание пакета', staged_private:'Пакет принят', already_staged:'Повтор пакета', no_eligible_observations:'Нет новых наблюдений',no_confirmed_cards:'Ссылки из выдачи не подтверждены', deferred_source:'Отложено', skipped_locked:'Занят профиль',
   deferred_browser_cleanup:'Служба не закончила работу с браузером'};
 const D = document;
 const nf = new Intl.NumberFormat('ru-RU');
@@ -44,20 +42,6 @@ function reportCity(city) {
   const mood = CITY_STATES[city.mode] ? city.mode : 'unknown';
   const badge = node('span',{className:'state'}, CITY_STATES[mood]);
   badge.dataset.state = mood;
-  if (city.id==='engels') {
-    const feed = city.feed || {};
-    return node('article',{className:'city',id:'city-engels'},
-      node('header',{className:'city-title'},node('h2',{},NAMES.engels),badge),
-      node('div',{className:'balance'},
-        node('strong',{className:'queue-number'},num(feed.pending_before)),
-        node('span',{className:'balance-label'},'пакетов до импорта'),
-        node('p',{className:'city-foot'},'Цикл импорта: ',dateTag(city.last_cycle_at))),
-      node('ol',{className:'steps'},
-        step(1,'Карточки из поставок',num(feed.offers),['Без исторического архива']),
-        step(2,'Принято за цикл',num(feed.success),['Новые карточки']),
-        step(3,'Результаты перепроверки',num(feed.checked),
-          [isNum(feed.due)?'В заявке: '+num(feed.due):'По данным поставщика'])));
-  }
   const bal = node('div',{className:'balance'},
     node('strong',{className:'queue-number'},num(queue.pending_before)),
     node('span',{className:'balance-label'}, isNum(queue.pending_before)?'в очереди до сбора':'остаток не измерен'),
@@ -84,7 +68,9 @@ function reportCity(city) {
         ? node('span',{},'Последнее подтверждение: ', dateTag(p.actuality.last_confirmed_at)) : null],p.actuality.at);
   return node('article',{className:'city',id:'city-'+city.id},
     node('header',{className:'city-title'},node('h2',{},NAMES[city.id]),badge),bal,
-    node('ol',{className:'steps'},links,details,checks));
+    node('ol',{className:'steps'},links,details,checks),
+    city.approved_feed ? node('p',{className:'city-foot'}, 'Отдельный файловый канал: ', STEP_STATES[city.approved_feed.status] || city.approved_feed.status,
+      ' · Пакетов до импорта: '+num(city.approved_feed.pending_before)+' · Карточек из поставок: '+num(city.approved_feed.offers)+' · Принято: '+num(city.approved_feed.success)+' · Перепроверено: '+num(city.approved_feed.checked)+' · В заявке: '+num(city.approved_feed.due)+' · Маршрутизировано: '+num(city.approved_feed.routed)+' · ГАР: '+num(city.approved_feed.routed_gar)+' · Вне архива: '+num(city.approved_feed.outside_archive)+' · Новых событий: '+num(city.approved_feed.added_events)+' · Замер: ',dateTag(city.approved_feed.at),city.approved_feed.stale?' (устарел)':'') : null);
 }
 function fact(title, primary, ...secondary) {
   return node('article',{className:'stat'},node('h3',{},title),node('p',{className:'stat-value'},primary),
@@ -101,6 +87,7 @@ function renderSystem(system) {
     fact('Диск',gib(disk.free_bytes),isNum(disk.total_bytes)?'свободно из '+gib(disk.total_bytes):'Нет замера'),
     fact('Память сервера',gib(m.available_bytes),
       isNum(m.total_bytes)?'доступно из '+gib(m.total_bytes):null,
+      isNum(m.swap_used_bytes)?'Swap: '+gib(m.swap_used_bytes)+' / '+gib(m.swap_total_bytes):null,
       isNum(m.pressure_some_avg10)?'Ожидание памяти (10 с): '+decimal.format(m.pressure_some_avg10)+'%':'Ожидание памяти: нет замера'),
     fact('Память мониторинга',cgroup, 'Использовано / лимит, с файловым кэшем',
       isNum(m.monitor_file_bytes)?'Файловый кэш: '+gib(m.monitor_file_bytes):null,
@@ -109,6 +96,22 @@ function renderSystem(system) {
       b.status==='verified'?'Дата проверки резервной копии':'Создание файла само по себе не считается проверкой'),
     fact('Сверенные версии',r.observed_at?dateTag(r.observed_at):'Нет подтверждения',
       revision('Сбор',r.monitoring), revision('API',r.api), revision('Дашборд',r.dashboard)));
+  const o = system.operations;
+  if(o && o.observed_at) {
+    const labels={monitoring:'Мониторинг',api:'API',clickhouse:'ClickHouse',airflow:'Airflow',qwen:'Qwen'};
+    for(const [key,row] of Object.entries(o.services || {})) {
+      find('system').append(fact(labels[key], (o.stale?'Устарело: ':'')+({active:'Активен',running:'Работает',inactive:'Неактивен',failed:'Ошибка',exited:'Завершён',restarting:'Перезапуск'}[row.state]||'Нет данных'),
+        isNum(row.memory_bytes)?'Память: '+gib(row.memory_bytes)+(isNum(row.memory_limit_bytes)?' / '+gib(row.memory_limit_bytes):''):null,
+        key==='qwen'?'Отдельная служба; автоматическая классификация не подтверждена':null,
+        dateTag(o.observed_at)));
+    }
+    const t=o.tls || {};
+    find('system').append(fact('HTTPS', ({verified:'Сертификат проверен',unavailable:'Не удалось проверить'}[t.status]||'Нет замера'), t.expires_at?node('span',{},'Действует до ',dateTag(t.expires_at)):null));
+    const a=o.airflow || {};
+    find('system').append(fact('Контроль Airflow', ({ok:'Успешно',degraded:'Найдены проблемы'}[a.status]||'Нет замера'),
+      a.generated_at?dateTag(a.generated_at):null,
+      ...Object.entries(a.cities||{}).map(([id,row])=>NAMES[id]+': '+num(row.accepted_cards)+' карточек / '+num(row.confirmed_rechecks)+' подтверждений')));
+  }
 }
 let reading = false, rendered = false;
 function snapshot(value) {
@@ -139,7 +142,8 @@ async function refresh() {
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 4500);
   try {
-    const response = await fetch('/api/status',{cache:'no-store',credentials:'same-origin',signal:controller.signal});
+    const response = await fetch(location.pathname.startsWith('/admin/')?'/admin/api/status':'/api/status',{cache:'no-store',credentials:'same-origin',signal:controller.signal});
+    if(response.status===401 && location.pathname.startsWith('/admin/')){ location.replace('/admin/login');return; }
     if (!response.ok) throw Error('response');
     snapshot(await response.json());
   } catch {

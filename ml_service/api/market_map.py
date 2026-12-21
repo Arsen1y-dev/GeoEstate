@@ -16,6 +16,7 @@ import h3
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from . import offer_quality as quality
 from .market_city import ENGELS, City, engels_boundary, matching_event, require_market_city
 from .valuation_catalog import Record, _catalog, _parse_observed_at, _number, _status, _timestamp, _file_signature as _signature
 
@@ -94,7 +95,7 @@ class MarketData:
         eligible = {}
         for key, row in catalog.by_id.items():
             y, x = row.latitude, row.longitude
-            if (row.is_share or not row.price or not row.area_total or y is None or x is None
+            if (row.review_reason or row.is_share or not row.price or not row.area_total or y is None or x is None
                     or not (min_y <= y <= max_y and min_x <= x <= max_x)):
                 continue
             cell = h3.latlng_to_cell(y, x, 9)
@@ -120,7 +121,7 @@ class MarketData:
                         value = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if not isinstance(value, dict):
+                    if not isinstance(value, dict) or quality.failed_check(value):
                         continue
                     key = (str(value.get('source') or ''), str(value.get('offer_id') or ''))
                     if key not in eligible or not matching_event(value, city):

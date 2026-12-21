@@ -11,7 +11,7 @@ from pipeline.airflow_ops.orchestration import data_quality as quality
 
 
 NOW = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
-CITIES = ('moscow', 'spb', 'saratov')
+CITIES = ('moscow', 'spb', 'saratov', 'engels')
 
 
 def event(name='cycle', *, age=1, saved=2, checked=3, active=1, removed=1, unknown=1):
@@ -62,6 +62,18 @@ class MonitoringQualityTests(TestCase):
             self.assertEqual(row['actuality']['unknown_fraction'], .333333)
         self.assertNotIn('must-not-leak', json.dumps(report))
         self.assertNotIn('"run"', json.dumps(report))
+
+    def test_three_city_history_does_not_fake_fourth_city_coverage(self):
+        value = event()
+        for stage in ('collection', 'actuality'):
+            value[stage] = [row for row in value[stage] if row['city'] != 'engels']
+        self.write(value)
+        report = self.audit()
+        self.assertEqual(report['status'], 'unhealthy')
+        self.assertEqual(report['journal']['malformed_records'], 0)
+        self.assertEqual(report['cities']['engels']['status'], 'unhealthy')
+        self.assertIsNone(report['cities']['engels']['actuality']['checked'])
+        self.assertEqual({issue['stage'] for issue in report['issues'] if issue.get('city') == 'engels'}, {'collection', 'actuality'})
 
     def test_empty_queue_is_explicitly_a_valid_zero_only_when_observed(self):
         value = event()

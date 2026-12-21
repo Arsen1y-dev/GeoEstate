@@ -153,8 +153,9 @@ export function useDistrictPolygons(mapRef: RefObject<L.Map|null>, layer: Distri
           : scale.colorOf({ listings_count: stats.listings_count, median_price_per_m2: stats.median_price_per_m2 ?? undefined })
           : '#78818d';
         const emphasized = id === selected?.cell || pins.some(pin => pin.cell === id);
-        return { color: emphasized ? '#1e5ab4' : '#f1f3f5', weight: emphasized ? 3 : 1.3, opacity: .9, fillColor: color,
-          fillOpacity: known ? .62 : .28 };
+        const muted = !!(selected || pins.length) && !emphasized;
+        return { color: emphasized ? '#1e5ab4' : '#f1f3f5', weight: emphasized ? 3 : 1.3, opacity: muted ? .52 : .9, fillColor: color,
+          fillOpacity: known ? (muted ? .37 : .62) : muted ? .17 : .28 };
       },
       onEachFeature: (item, path) => {
         const row = item as DistrictFeature;
@@ -193,7 +194,7 @@ export function DistrictSearch({ features, onSelect }: { features: DistrictFeatu
     <div><Search size={16} aria-hidden="true"/><input className="calc-field" id="market-district-name" type="search" role="combobox"
       aria-autocomplete="list" aria-expanded={open && !!matches.length} aria-controls={open && matches.length ? 'market-district-options' : undefined}
       aria-activedescendant={open && active >= 0 && active < matches.length ? `market-district-${matches[active].id}` : undefined}
-      autoComplete="off" placeholder="Введите название района…" value={query} onChange={event => {
+      autoComplete="off" placeholder="Название района" value={query} onChange={event => {
         setQuery(event.target.value); setOpen(true); setActive(-1);
       }} onFocus={() => setOpen(true)} onBlur={() => {setOpen(false);setActive(-1);}} onKeyDown={event => {
         if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false); setActive(-1); return; }

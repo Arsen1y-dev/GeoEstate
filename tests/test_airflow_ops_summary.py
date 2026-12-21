@@ -19,7 +19,7 @@ class OperationalSummaryTest(unittest.TestCase):
             "cities": {key: {"status": "ok", "inspection": "private value",
                              "collection": {"saved": 7, "last_observed_at": self.start.isoformat()},
                              "actuality": {"confirmed": 12, "unknown": 2, "last_observed_at": self.start.isoformat()}}
-                       for key in ("moscow", "spb", "saratov")},
+                       for key in ("moscow", "spb", "saratov", "engels")},
             "raw": "must not appear",
         }
 
@@ -33,6 +33,14 @@ class OperationalSummaryTest(unittest.TestCase):
         self.assertEqual(summary["cities"]["moscow"]["confirmed_rechecks"], 12)
         self.assertEqual(summary["cities"]["moscow"]["unknown_rechecks"], 2)
         self.assertEqual(summary["window_hours"], 24)
+        self.assertEqual(summary["cities"]["engels"]["confirmed_rechecks"], 12)
+
+    def test_missing_engels_cannot_publish_ok(self):
+        del self.valid['cities']['engels']
+        summary = summarize(self.valid, self.now, self.start, "success")
+        self.assertEqual(summary['status'], 'degraded')
+        self.assertEqual(summary['cities']['engels']['quality'], 'unknown')
+        self.assertIsNone(summary['cities']['engels']['confirmed_rechecks'])
 
     def test_previous_run_cannot_be_republished(self):
         self.valid["generated_at"] = (self.start - timedelta(microseconds=1)).isoformat()

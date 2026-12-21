@@ -66,6 +66,13 @@ jobs:
           tests.test_radar_readonly
           tests.test_valuation_catalog
           tests.test_dashboard_anomalies
+      - name: New quality, valuation, analytics and secure operator fixtures
+        run: >-
+          python -m unittest -v
+          tests.test_offer_quality tests.test_valuation_fields tests.test_stage3_analytics
+          tests.test_ops_stage4 tests.test_release_validation
+      - name: Versioned radar batch fixtures
+        run: python -m unittest discover -s deploy/valuation -p test_batch_verified.py -v
       - name: Airflow data-quality and reporting fixtures
         run: python -m unittest -v tests.test_airflow_data_quality tests.test_airflow_ops_summary
       - name: Engels market, boundary and model isolation fixtures

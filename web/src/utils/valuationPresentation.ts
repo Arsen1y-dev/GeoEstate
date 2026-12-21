@@ -46,6 +46,11 @@ export function presentationPrice(price: number, lower: number, upper: number) {
   return { price: Math.round(price / step) * step, lower: Math.max(0, Math.floor(lower / step) * step), upper: Math.ceil(upper / step) * step };
 }
 
+// Keep location labels untouched in saved drafts, estimates and favorite keys.
+export function valuationLocationName(label: string): string {
+  return label.startsWith('Точка на карте · ') ? 'Точка на карте' : label;
+}
+
 export const observationDate = (value?: string | number | null) => {
   if (!value) return null;
   const date = new Date(value);

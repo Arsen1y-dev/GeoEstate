@@ -3,6 +3,7 @@ export interface ApartmentInput {
   is_studio?: boolean;
   housing_class?: string;
   is_newbuilding?: boolean;
+  is_apartments?: boolean;
   rooms: number;
   area_total: number;
   area_living?: number;
@@ -33,14 +34,19 @@ export interface HouseFields {
   building_type?: string | null;
 }
 
-export interface ListingReference {
+export type Availability = "active" | "stale" | "unchecked" | "withdrawn";
+export interface AvailabilityFields { availability?: Availability; checked_at?: string | null; last_recheck_at?: string | null; status_observed_at?: string | null; }
+export interface CalculationProvenance { model_version?: string; preprocessing_version?: string; snapshot_version?: string; calculation_id?: string; comparable_count?: number; }
+
+export interface ListingReference extends AvailabilityFields {
   offerId: string;
   source?: string;
   observedAt?: string | null;
   status?: 'observed' | 'withdrawn' | 'unknown';
 }
 
-export interface ListingSnapshot {
+export interface ListingSnapshot extends AvailabilityFields {
+  valuation_fields?: Partial<ApartmentInput>;
   offer_id: string;
   source: string;
   city: string;
@@ -67,6 +73,7 @@ export interface RadarEstimate {
 }
 
 export interface Estimate {
+  submittedInput?: ApartmentInput;
   input: ApartmentInput;
   label: string;
   price?: number;
@@ -101,7 +108,7 @@ export interface SpatialMetrics {
   urban_quality_index: number;
 }
 
-export interface PredictionResult {
+export interface PredictionResult extends CalculationProvenance {
   input_mode?: 'quick' | 'detailed';
   predicted_price: number;
   predicted_price_per_m2: number;
@@ -127,7 +134,7 @@ export interface ShapContribution {
   impact_direction: 'increase' | 'decrease' | 'neutral';
 }
 
-export interface ExplanationResult {
+export interface ExplanationResult extends CalculationProvenance {
   predicted_price: number;
   base_value_rub: number;
   shap_contributions: ShapContribution[];
@@ -359,7 +366,8 @@ export interface MarketAreaResult {
   observed_at?: string | null;
 }
 
-export interface RadarOffer extends AnomalyItem {
+export interface RadarOffer extends AnomalyItem, AvailabilityFields {
+  valuation_fields?: Partial<ApartmentInput>;
   published_on?: string | null;
   publication_precision?: 'reported' | 'reconstructed' | null;
   publication_label?: string | null;
@@ -384,9 +392,28 @@ export interface RadarObservation extends PriceHistoryPoint { day?: string }
 
 export type MarketListingTarget = Pick<RadarOffer, 'offer_id' | 'source' | 'city' | 'address' | 'actual_price' | 'is_closed' | 'last_recheck_at' | 'latitude' | 'longitude' | 'url'>;
 
+export interface MarketMonitoringCounts {
+  cycles: number;
+  observed_days?: number;
+  new_links: number | null;
+  new_cards: number | null;
+  rechecked: number | null;
+  confirmed_active: number | null;
+  confirmed_removed: number | null;
+  newly_removed: number | null;
+  price_changes: number | null;
+  unknown: number | null;
+  new_links_reported_cycles: number;
+  new_cards_reported_cycles: number;
+  rechecked_reported_cycles: number;
+}
 export interface MarketAnalyticsDay {
   day: string;
   covered?: boolean;
+  partial_day?: boolean;
+  paired_previous_day_count?: number | null;
+  paired_previous_day_median_pct?: number | null;
+  monitoring?: MarketMonitoringCounts | null;
   count: number;
   median_ppm2: number | null;
   appeared: number | null;
@@ -406,6 +433,15 @@ export interface MarketAnalyticsCity {
   withdrawn: number | null;
   paired_count: number | null;
   decreased_count: number | null;
+  complete_paired_count?: number;
+  complete_paired_median_pct?: number | null;
+  last_complete_price_day?: string | null;
+  monitoring?: MarketMonitoringCounts | null;
+  monitoring_latest_at?: string | null;
+  catalog_file_updated_at?: string | null;
+  monitoring_truncated?: boolean;
+  observation_scope?: 'live' | 'historical_only';
+  availability_evaluated?: boolean;
   decrease_pct: number | null;
   median_decrease_pct: number | null;
   series: MarketAnalyticsDay[];
@@ -434,7 +470,7 @@ export interface ResearchCityEvidence {
   period_end: string | null;
   methods: { key: string; mae: number | null; rmse: number | null; mape: number | null; r2: number | null }[];
 }
-export interface SavedOfferObservation {
+export interface SavedOfferObservation extends AvailabilityFields {
   source: string;
   offer_id: string;
   latest_price: number | null;
