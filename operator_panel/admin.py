@@ -21,7 +21,7 @@ from .state import Inputs, demo_snapshot, get_snapshot
 COOKIE = '__Host-geoestate-operator'
 IDLE = 1800
 ABSOLUTE = 28800
-FORM = '''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вход в GeoEstate</title><link rel="stylesheet" href="/admin/login.css"></head><body><main class="wrap"><h1>Панель оператора</h1><p>Закрытый доступ. Только чтение.</p><form method="post" action="/admin/login"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512"><button type="submit">Войти</button></form></main></body></html>'''.encode('utf-8')
+FORM = '''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Вход в GeoEstate</title><link rel="icon" type="image/svg+xml" href="/geoestate.svg?v=3"><link rel="stylesheet" href="/admin/login.css"></head><body><main class="wrap"><h1>Панель оператора</h1><p>Закрытый доступ. Только чтение.</p><form method="post" action="/admin/login"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512"><button type="submit">Войти</button></form></main></body></html>'''.encode('utf-8')
 LOGIN_CSS = b'body{font:17px system-ui,sans-serif;background:#f4f4f7;color:#121217;margin:0}main{max-width:360px;margin:12vh auto;padding:24px}form{display:grid;gap:12px}input,button{box-sizing:border-box;font:inherit;min-height:44px;border-radius:10px;padding:8px 12px;border:1px solid #777}button{background:#005fd7;color:white;border:0}input:focus-visible,button:focus-visible{outline:3px solid #0373e8;outline-offset:3px}@media(prefers-color-scheme:dark){body{background:#18181c;color:#eee}input{background:#28282d;color:#eee}}'
 
 
@@ -80,7 +80,7 @@ class AdminServer(OperatorServer):
         self.origin=origin; self.host=parsed.netloc; self.sessions=Sessions(credential)
         super().__init__(port,source)
         self.RequestHandlerClass=AdminHandler
-        html=self.assets['/'][1].replace(b'href="/operator.svg"',b'href="/admin/operator.svg"').replace(b'href="/panel.css"',b'href="/admin/panel.css"').replace(b'src="/panel.js"',b'src="/admin/panel.js"').replace(b'src="/operator.svg"',b'src="/admin/operator.svg"').replace(b'<span class="private">',b'<form method="post" action="/admin/logout"><button type="submit">\xd0\x92\xd1\x8b\xd0\xb9\xd1\x82\xd0\xb8</button></form><span class="private">')
+        html=self.assets['/'][1].replace(b'href="/operator.svg"',b'href="/geoestate.svg?v=3"').replace(b'href="/panel.css"',b'href="/admin/panel.css"').replace(b'src="/panel.js"',b'src="/admin/panel.js"').replace(b'src="/operator.svg"',b'src="/admin/operator.svg"').replace(b'<span class="private">',b'<form method="post" action="/admin/logout"><button type="submit">\xd0\x92\xd1\x8b\xd0\xb9\xd1\x82\xd0\xb8</button></form><span class="private">')
         self.assets['/']=(self.assets['/'][0],html)
 
 
