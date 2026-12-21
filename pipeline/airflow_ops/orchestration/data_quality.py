@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
-CITIES = ('moscow', 'spb', 'saratov')
+CITIES = ('moscow', 'spb', 'saratov', 'engels')
 SOURCES = {'yandex', 'avito', 'cian'}
 COLLECTION_STATES = {'completed', 'stopped', 'empty_queue', 'blocked', 'deferred_source_blocked',
                      'browser_cleanup_failed', 'skipped_locked', 'missing_city', 'locked'}
@@ -78,6 +78,7 @@ class Event:
     rows: tuple
     flags: tuple
     blocked: bool
+    feed: tuple = ()
 
 
 def _parse(body, end):
@@ -96,6 +97,17 @@ def _parse(body, end):
         ):
             raise InvalidRecord()
         return Event(kind, run, end, (), (), bool(blocked))
+    feed = ()
+    if 'engels' in body:
+        f = body['engels']
+        if not isinstance(f, dict) or f.get('city') != 'engels' or f.get('source') != 'approved_file' or f.get('network') is not False or not isinstance(f.get('status'), str):
+            raise InvalidRecord()
+        allowed = {'awaiting_approved_feed', 'waiting_for_delivery', 'staged_private', 'already_staged', 'no_eligible_observations', 'completed', 'empty_queue', 'failed', 'ok', 'stopped', 'locked', 'unavailable'}
+        label = f['status'] if f['status'] in allowed else 'unknown'
+        feed = (label, *(_optional_count(f,key) for key in ('pending_before','success','checked','routed','routed_gar','added_events')))
+    if kind == 'engels_feed':
+        if not feed: raise InvalidRecord()
+        return Event(kind, run, end, (), (), bool(blocked), feed)
     if kind != 'monitoring':
         raise InvalidRecord()
 
@@ -144,7 +156,7 @@ def _parse(body, end):
                     raise InvalidRecord()
                 values_out = tuple(fields.values()) if not missing else (None,) * len(COUNT_FIELDS)
             rows.append((section, city, source, status, values_out))
-    return Event(kind, run, end, tuple(rows), tuple(flags), bool(blocked))
+    return Event(kind, run, end, tuple(rows), tuple(flags), bool(blocked), feed)
 
 
 def _lines(stream, remaining):
@@ -211,11 +223,12 @@ def audit(journal: Path, *, now: datetime | None = None, max_age_hours: float = 
     freshness_hours = min(freshness_hours, max_age_hours)
     issues, warnings = [], []
     recent, conflicts, historical_latest = {}, set(), {}
-    scan = {'file_read': False, 'monitoring_runs': 0, 'discovery_runs': 0, 'latest_monitoring_at': None,
+    scan = {'file_read': False, 'monitoring_runs': 0, 'discovery_runs': 0, 'engels_feed_runs': 0, 'latest_monitoring_at': None,
             'malformed_records': 0, 'historical_malformed_records': 0, 'duplicate_runs_ignored': 0,
             'conflicting_runs': 0, 'future_records': 0, 'partial_tail_ignored': False,
             'bytes_seen': None, 'read_limit_bytes': MAX_JOURNAL_BYTES}
     latest_monitoring = None
+    latest_feed = None
     if now is not None:
         now = _timestamp(now.isoformat())
     window_start = None
@@ -284,7 +297,8 @@ def audit(journal: Path, *, now: datetime | None = None, max_age_hours: float = 
     per_stage = defaultdict(list)
     section_status = {}
     for event in sorted(recent.values(), key=lambda event: event.finished):
-        scan_key = 'monitoring_runs' if event.kind == 'monitoring' else 'discovery_runs'
+        scan_key = {'monitoring':'monitoring_runs','link_discovery':'discovery_runs','engels_feed':'engels_feed_runs'}[event.kind]
+        if event.feed: latest_feed = (event.finished,event.feed)
         scan[scan_key] += 1
         if event.kind == 'monitoring':
             latest_monitoring = max(latest_monitoring or event.finished, event.finished)
@@ -343,7 +357,8 @@ def audit(journal: Path, *, now: datetime | None = None, max_age_hours: float = 
     return {'report_type': REPORT_TYPE, 'schema_version': 1, 'status': 'error' if integrity_issue else 'unhealthy' if issues else 'ok',
             'generated_at': _iso(now), 'window_start': _iso(window_start), 'window_hours': max_age_hours,
             'fresh_since': _iso(fresh_since), 'freshness_hours': freshness_hours,
-            'journal': scan, 'cities': cities, 'issues': issues, 'warnings': warnings}
+            'journal': scan, 'cities': cities, 'issues': issues, 'warnings': warnings,
+            'engels_approved_feed': dict(zip(('status','pending_before','success','checked','routed','routed_gar','added_events'),latest_feed[1]), observed_at=_iso(latest_feed[0])) if latest_feed else None}
 
 
 def _safe_output(journal: Path, output: Path):

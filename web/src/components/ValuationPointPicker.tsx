@@ -43,7 +43,8 @@ export function ValuationPointPicker({ city, initialPoint, onClose, onApply, onB
       const [southWest, northEast] = limits[city] ?? limits.moscow;
       const area = L.latLngBounds(southWest, northEast);
       const start = initialPoint && area.contains(initialPoint) ? initialPoint : undefined;
-      map = L.map(container, { center: start ?? centres[city] ?? centres.moscow, zoom: start ? 15 : 12, minZoom: 9, maxBounds: area, maxBoundsViscosity: 1 });
+      map = L.map(container, { center: start ?? centres[city] ?? centres.moscow, zoom: start ? 15 : 12, zoomControl: false, minZoom: 9, maxBounds: area, maxBoundsViscosity: 1 });
+      L.control.zoom({ zoomInTitle: 'Приблизить', zoomOutTitle: 'Отдалить' }).addTo(map);
       mapRef.current = map;
       startRef.current = start ? L.latLng(start) : null;
       viewportMoved.current = false;

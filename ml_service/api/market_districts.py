@@ -134,7 +134,7 @@ class DistrictObservations:
         by_point = {}
         for key, row in catalog.by_id.items():
             track = history.offers.get(key)
-            if (row.is_share or track is None or row.latitude is None or row.longitude is None or not row.area_total):
+            if (getattr(row, 'review_reason', None) or row.is_share or track is None or row.latitude is None or row.longitude is None or not row.area_total):
                 continue
             point = (row.longitude, row.latitude)
             if point not in by_point:

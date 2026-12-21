@@ -19,7 +19,11 @@ export function formatNum(value: number | undefined | null): string {
 }
 
 export function formatRub(value: number | undefined | null): string {
-  return `${formatNum(value)} ₽`;
+  return `${formatNum(value)}\u00a0₽`;
+}
+
+export function formatRubPerSquareMeter(value: number | undefined | null): string {
+  return `${formatRub(value)}/м²`;
 }
 
 export function formatDecimal(value: number | undefined | null): string {

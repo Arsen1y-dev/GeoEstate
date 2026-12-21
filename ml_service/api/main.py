@@ -120,10 +120,17 @@ async def health_check():
     }
 
 
+def _check_model_point(apartment):
+    from .offer_quality import outside_scope
+    require_model_city(apartment.city)
+    if outside_scope(apartment.city, apartment.latitude, apartment.longitude):
+        raise HTTPException(422, 'Адрес за пределами покрытия модели. Проверьте город и точку на карте.')
+
+
 @app.post("/api/v1/predict", response_model=PredictionResponse, tags=["ML Inference"])
 async def predict_price(apartment: ApartmentFeatureInput):
     """Предиктивная оценка рыночной стоимости квартиры реальной моделью города."""
-    require_model_city(apartment.city)
+    _check_model_point(apartment)
     engine = get_engine()
     try:
         return engine.predict(apartment)
@@ -139,7 +146,7 @@ async def predict_price(apartment: ApartmentFeatureInput):
 @app.post("/api/v1/explain", response_model=ExplanationResponse, tags=["XAI Explainability"])
 async def explain_price(apartment: ApartmentFeatureInput):
     """Декомпозиция факторов ценообразования через алгоритм TreeSHAP."""
-    require_model_city(apartment.city)
+    _check_model_point(apartment)
     engine = get_engine()
     try:
         return engine.explain(apartment)
@@ -164,7 +171,9 @@ async def get_investment_anomalies(
     city_key = _validate_city_or_422(city)
     require_model_city(city_key)
     engine = get_engine()
+    from .radar_readonly import _data
     return engine.get_anomalies(
+        eligible=_data(city_key).items,
         limit=limit,
         min_undervalued_pct=min_undervalued_pct,
         city=city_key,

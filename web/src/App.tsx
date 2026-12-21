@@ -1,3 +1,4 @@
+import { valuationFields } from './utils/availability';
 import React, { Suspense, lazy } from 'react';
 import type { MarketListingTarget, RadarOffer, ValuationPrefill } from './types';
 import { isRadarOffer, mapCoordinates, offerKey } from './utils/radar';
@@ -5,7 +6,9 @@ import { addressMatchesMarket, cityArchiveAvailable, cityForecastAvailable, city
 import { fetchOfferRadar } from './api';
 import { isSameOffer, offerIdentity, type OfferTrail } from './utils/dashboardRoute';
 import { useFavoriteOffers, type SavedListing } from './utils/favoriteOffers';
+import { useViewport } from './utils/useViewport';
 import { Navbar } from './components/Navbar';
+import { AppNotice } from './components/AppNotice';
 import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
 import { GeoEstateProvider, useGeoEstate } from './context/GeoEstateContext';
 
@@ -43,9 +46,9 @@ function valuationFromOffer(item: RadarOffer, city: string): ValuationPrefill {
   return {
     city: item.city || city,
     listingPrice: item.actual_price,
-    listingReference: { offerId: item.offer_id, source: item.source, observedAt: item.price_observed_at ?? item.last_recheck_at ?? item.snapshot_at,
+    listingReference: { offerId: item.offer_id, source: item.source, availability: item.availability, checked_at: item.last_recheck_at, status_observed_at: item.status_observed_at, observedAt: item.price_observed_at ?? item.last_recheck_at ?? item.snapshot_at,
       status: item.is_closed ? 'withdrawn' : item.snapshot_status === 'unknown' ? 'unknown' : 'observed' },
-    rooms: item.rooms, area_total: item.area_total, floor: item.floor ?? undefined, floors_total: item.floors_total ?? undefined,
+    ...valuationFields(item.valuation_fields), rooms: item.rooms, area_total: item.area_total, floor: item.floor ?? valuationFields(item.valuation_fields).floor, floors_total: item.floors_total ?? valuationFields(item.valuation_fields).floors_total,
     locationLabel: item.address || undefined,
     ...(coords ? { latitude: coords[0], longitude: coords[1] } : {}),
     radarEstimate: { city: item.city || city, source: item.source, offerId: item.offer_id,
@@ -54,6 +57,7 @@ function valuationFromOffer(item: RadarOffer, city: string): ValuationPrefill {
 }
 
 const DashboardShell: React.FC = () => {
+  useViewport();
   const { state, actions, meta } = useGeoEstate();
   const { activeTab, selectedCity, prefillData, route } = state;
   const engels = selectedCity === 'engels';
@@ -148,7 +152,6 @@ const DashboardShell: React.FC = () => {
   const [visited, setVisited] = React.useState(() => new Set([activeTab]));
   React.useEffect(() => {
     setVisited(previous => previous.has(activeTab) ? previous : new Set([...previous, activeTab]));
-    window.scrollTo(0, 0);
   }, [activeTab]);
 
   return (
@@ -156,7 +159,7 @@ const DashboardShell: React.FC = () => {
       <Navbar />
 
       <main id="main-content" tabIndex={-1} className="app-main">
-        {calculatorCity && <div hidden={!liveMarketAvailable || activeTab !== 'calculator'}>
+        {calculatorCity && (activeTab === 'calculator' || visited.has('calculator')) && <div hidden={!liveMarketAvailable || activeTab !== 'calculator'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <ValuationCalculator
               selectedCity={calculatorCity}
@@ -237,16 +240,13 @@ const DashboardShell: React.FC = () => {
         {!showFavorites && activeTab === 'favorites' && <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
           <EngelsOverview tab="favorites" hasArchive={hasArchive} />
         </Suspense></ScreenErrorBoundary>}
-        {engels && activeTab === 'about' && <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
-          <EngelsOverview tab="about" hasArchive={hasArchive} hasLiveMarket={liveMarketAvailable} hasMarketMap={marketMapAvailable} />
-        </Suspense></ScreenErrorBoundary>}
-        {!engels && (activeTab === 'about' || visited.has('about')) && <div hidden={activeTab !== 'about'}>
+        {(activeTab === 'about' || visited.has('about')) && <div hidden={activeTab !== 'about'}>
           <ScreenErrorBoundary><Suspense fallback={<TabSkeleton />}>
             <AboutThesis selectedCity={selectedCity} visible={activeTab === 'about'} />
           </Suspense></ScreenErrorBoundary>
         </div>}
       </main>
-
+      <AppNotice />
     </div>
   );
 };

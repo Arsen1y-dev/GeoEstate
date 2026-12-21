@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, Map } from 'lucide-react';
+import { MapPin, Map as MapIcon } from 'lucide-react';
 
 import { addressMatchesMarket, hasMetro, isEngelsAddress } from '../utils/cities.mjs';
 import { findPlaces, indexPlaces, type Place, type PlaceKind } from '../utils/addressSearch';
@@ -15,7 +15,9 @@ interface Props {
   label?: string;
   invalid?: boolean;
   errorId?: string;
-  initialQuery?: string;
+  queryValue?: string;
+  resetKey?: number;
+  displayLabel?: string;
   onQueryChange?: (text: string) => void;
   submitOnUnmatchedEnter?: boolean;
   onSelect: (place: Place) => void;
@@ -28,17 +30,28 @@ const kinds: Record<PlaceKind, string> = {
   metro: 'Станция метро',
 };
 
-export function AddressSearch({ city, lookupAvailable = true, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, initialQuery, onQueryChange }: Props) {
-  const [query, setQuery] = useState(initialQuery ?? selectedLabel);
+// The checked index ships with the dashboard. Keep successful loads for the
+// session; a failed fetch must still be retryable after a city change.
+const locationRows = new Map<string, Place[]>();
+
+export function AddressSearch({ city, lookupAvailable = true, selectedLabel, suggestions, onOpenMap, onSelect, onDraftChange, inputId = 'calc-location', label = 'Местоположение', invalid, errorId, submitOnUnmatchedEnter, queryValue, onQueryChange, resetKey, displayLabel }: Props) {
+  const [localQuery, setLocalQuery] = useState(selectedLabel);
+  const query = queryValue ?? localQuery;
+  function setQuery(next: string) {
+    if (queryValue == null) setLocalQuery(next);
+    onQueryChange?.(next);
+  }
   const [places, setPlaces] = useState<{ city: string; rows: Place[] }>();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
+    if (!lookupAvailable) { setPlaces(undefined); setState('error'); return; }
+    const cached = locationRows.get(city);
+    if (cached) { setPlaces({ city, rows: cached }); setState('ready'); return; }
     const controller = new AbortController();
     setPlaces(undefined);
-    if (!lookupAvailable) { setState('error'); return; }
     setState('loading');
     fetch(`${import.meta.env.BASE_URL}locations/${city}.json`, { signal: controller.signal })
       .then(async (response) => {
@@ -51,6 +64,7 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
           const rows = items.filter(item => Array.isArray(item) && typeof item[0] === 'string'
             && addressMatchesMarket(city, item[0]) && (city !== 'engels' || isEngelsAddress(item[0]))
             && Number.isFinite(item[1]) && Number.isFinite(item[2]) && Object.prototype.hasOwnProperty.call(kinds, item[3]));
+          if (rows.length) locationRows.set(city, rows);
           setPlaces({ city, rows });
           setState('ready');
         }
@@ -61,15 +75,16 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
     return () => controller.abort();
   }, [city, lookupAvailable]);
 
-  const accepted = useRef({ city, selectedLabel });
+  const accepted = useRef({ city, selectedLabel, resetKey });
+  const controlled = queryValue != null;
   useEffect(() => {
-    if (accepted.current.city !== city || accepted.current.selectedLabel !== selectedLabel) {
-      accepted.current = { city, selectedLabel };
-      setQuery(selectedLabel);
+    if (accepted.current.city !== city || accepted.current.selectedLabel !== selectedLabel || accepted.current.resetKey !== resetKey) {
+      accepted.current = { city, selectedLabel, resetKey };
+      if (!controlled) setLocalQuery(selectedLabel);
       setOpen(false);
       setActive(-1);
     }
-  }, [city, selectedLabel]);
+  }, [city, selectedLabel, resetKey, controlled]);
 
   const indexed = useMemo(() => indexPlaces([...suggestions, ...(places?.city === city ? places.rows : [])]), [city, places, suggestions]);
   const { options, missingExact } = useMemo(() => {
@@ -78,6 +93,7 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
     return findPlaces(indexed, term);
   }, [indexed, query, selectedLabel, suggestions]);
   const hasDraft = query !== selectedLabel;
+  const confirmedDisplay = !hasDraft && displayLabel || '';
   // The text stays in place on blur; only the absolutely positioned suggestions
   // close. A submit button must not move between pointerdown and pointerup.
   const showExactNotice = hasDraft && state === 'ready' && missingExact;
@@ -93,7 +109,6 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
 
   const select = (place: Place) => {
     setQuery(place[0]);
-    onQueryChange?.(place[0]);
     setOpen(false);
     setActive(-1);
     onDraftChange(false);
@@ -101,15 +116,15 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
   };
 
   return (
-    <div className="relative min-w-0">
-      <div className="flex items-center justify-between mb-2">
+    <div className="address-search relative min-w-0">
+      <div className="address-search-heading flex items-center justify-between mb-2">
         <label htmlFor={inputId}>{label}</label>
         {onOpenMap && <button type="button" className="link-action" onClick={onOpenMap}>
-          <Map size={16} aria-hidden="true" /> На карте
+          <MapIcon size={16} aria-hidden="true" /> На карте
         </button>}
       </div>
-      <div className="relative">
-        <MapPin aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 h-[18px] w-[18px] text-slate-500 dark:text-slate-400 pointer-events-none" />
+      <div className="address-field relative" data-confirmed={!!confirmedDisplay || undefined}>
+        <MapPin aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 h-[18px] w-[18px] address-note pointer-events-none" />
         <input
           id={inputId}
           name="location"
@@ -122,16 +137,15 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
           aria-describedby={descriptionIds}
           aria-invalid={invalid || undefined}
           autoComplete="off"
-          value={query}
+          value={confirmedDisplay || query}
           placeholder={!hasMetro(city) ? 'Улица, дом или район…' : 'Улица, дом или метро…'}
           onFocus={(event) => {
-            if (query === selectedLabel) event.currentTarget.select();
+            if (!hasDraft && event.currentTarget.value) event.currentTarget.select();
             setOpen(true);
           }}
           onBlur={() => { setOpen(false); setActive(-1); }}
           onChange={(event) => {
             setQuery(event.target.value);
-            onQueryChange?.(event.target.value);
             onDraftChange(event.target.value !== selectedLabel);
             setOpen(true);
             setActive(-1);
@@ -140,7 +154,6 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
             if (event.key === 'Escape' && (open || hasDraft)) {
               event.preventDefault();
               setQuery(selectedLabel);
-              onQueryChange?.(selectedLabel);
               onDraftChange(false);
               setOpen(false);
               setActive(-1);
@@ -166,10 +179,11 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
           }}
           className="calc-field pl-10 pr-3"
         />
+        {confirmedDisplay && <span className="address-confirmed-label" aria-hidden="true">{confirmedDisplay}</span>}
       </div>
       {open && options.length > 0 && (
-        <ul id={`${inputId}-options`} role="listbox" aria-label="Подходящие места" className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-lg">
-          {showExactNotice && <li aria-hidden="true" className="px-2.5 py-1.5 text-xs text-slate-500">Точного адреса нет в базе</li>}
+        <ul id={`${inputId}-options`} role="listbox" aria-label="Подходящие места" className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto address-options rounded-xl border p-1">
+          {showExactNotice && <li aria-hidden="true" className="px-2.5 py-1.5 text-xs address-note">Точного адреса нет в базе</li>}
           {options.map((place, index) => (
             <li
               key={`${place[3]}:${place[0]}`}
@@ -178,23 +192,24 @@ export function AddressSearch({ city, lookupAvailable = true, selectedLabel, sug
               aria-selected={index === active}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => select(place)}
-              className={`flex min-h-11 cursor-pointer gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100 ${index === active ? 'bg-slate-100 dark:bg-slate-800' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+              className="address-option flex min-h-11 cursor-pointer gap-2 rounded-lg px-2.5 py-2 text-sm"
             >
-              <MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-brand-700 dark:text-brand-400" />
+              <MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 address-option-icon" />
               <span className="min-w-0 break-words">
                 {place[0]}
-                <span className="block text-xs text-slate-600 dark:text-slate-400">{kinds[place[3]]}</span>
+                <span className="block text-xs address-note">{kinds[place[3]]}</span>
               </span>
             </li>
           ))}
         </ul>
       )}
-      <p id={`${inputId}-help`} role="status" className={noCityIndex || showEmptyNotice || showExactNotice ? "mt-1.5 text-xs text-slate-600 dark:text-slate-400" : "sr-only"}>
+      <p id={`${inputId}-help`} role="status" className={noCityIndex || showEmptyNotice || showExactNotice ? "mt-1.5 text-xs address-note" : "sr-only"}>
         {noCityIndex ? 'Для Энгельса пока нет подтверждённого адресного индекса.'
           : showEmptyNotice && state === 'loading' ? 'Загружаем подсказки…'
           : showEmptyNotice && state === 'error' ? 'Адреса недоступны. Выберите район или точку на карте.'
           : showExactNotice ? (options.length ? 'Точного адреса нет в базе. Можно выбрать похожий адрес или точку на карте.' : 'Точного адреса нет в базе. Попробуйте название улицы или выберите точку на карте.')
           : showEmptyNotice ? 'Совпадений нет. Попробуйте название улицы или района.'
+          : confirmedDisplay ? 'Местоположение задано. Введите адрес, чтобы изменить его.'
           : 'Выберите подсказку. Район или станция задают примерную точку.'}
       </p>
     </div>

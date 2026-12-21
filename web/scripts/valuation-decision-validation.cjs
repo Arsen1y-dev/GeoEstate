@@ -122,7 +122,7 @@ const digits = s => s.replace(/\D/g, '');
         assert((await result.locator('.price-value').boundingBox()).y < 430, 'Display the result, not a long form, on arrival');
       }
       if (!real) {
-        assert.match(records[0],/Тестовая улица, 5.*400\s000 ₽ за м²/);
+        assert.match(records[0],/Тестовая улица, 5.*400\s000\s₽ за м²/);
         for (const [mode, text] of [['few', /Мало похожих предложений: 2/], ['empty', /нет предложений с такой комнатностью и близкой площадью/],
           ['error', /Не удалось загрузить похожие квартиры/], ['malformed', /Не удалось загрузить похожие квартиры/]]) {
           nearbyResponse = mode;

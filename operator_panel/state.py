@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-CITY_IDS = ("moscow", "spb", "saratov")
+CITY_IDS = ("moscow", "spb", "saratov", "engels")
 CYCLE_LATE = timedelta(minutes=30)
 BLOCK_WINDOW = timedelta(hours=24)
 JOURNAL_BYTES = 1024 * 1024
@@ -23,7 +23,7 @@ ACTIVE = {"ok", "completed"}
 BLOCKED = {"blocked", "deferred_source_blocked"}
 PAUSED = {"stopped", "locked", "skipped_locked", "deferred_browser_cleanup", "browser_cleanup_failed", "paused"}
 STATUSES = ACTIVE | BLOCKED | PAUSED | {
-    "empty_queue", "unknown", "failed", "temporary_error", "no_confirmed_cards", "unavailable", "deferred_source", "inconsistent",
+    "empty_queue", "awaiting_approved_feed", "waiting_for_delivery", "staged_private", "already_staged", "no_eligible_observations", "unknown", "failed", "temporary_error", "no_confirmed_cards", "unavailable", "deferred_source", "inconsistent",
 }
 
 
@@ -129,7 +129,7 @@ def _links(row, finished):
 
 def _details(row, finished):
     return {"at": iso(finished), "status": "blocked" if row.get("captcha_stopped") is True else status(row.get("status")),
-            "accepted": count(row.get("success")), **fields(row, "out_of_region", "closed_skipped", "errors")}
+            "accepted": 0 if row.get("status") == "empty_queue" and row.get("pending_before") == 0 else count(row.get("success")), **fields(row, "out_of_region", "closed_skipped", "errors")}
 
 
 def _actuality(row, finished, last_confirmed=None):
@@ -145,27 +145,8 @@ def _actuality(row, finished, last_confirmed=None):
 
 def _blank(id):
     return {"id": id, "mode": "unknown", "queue": {"pending_before": None, "measured_at": None, "status": "unknown"},
-            "last_cycle_at": None, "pipeline": {"links": _links({}, None), "details": _details({}, None),
+            "last_cycle_at": None, "approved_feed": None, "pipeline": {"links": _links({}, None), "details": _details({}, None),
                                                 "actuality": _actuality({}, None)}}
-
-
-def _feed(events, now):
-    # A missing approved data delivery is independent of browser availability.
-    city = _blank("engels")
-    modes = {"failed", "waiting_for_delivery", "awaiting_approved_feed", "staged_private",
-             "already_staged", "no_eligible_observations"}
-    for at, event in reversed(events):
-        row = event.get("engels")
-        if not isinstance(row, dict) or row.get("city") != "engels":
-            continue
-        mode = row.get("status")
-        if not isinstance(mode, str) or mode not in modes:
-            mode = "unknown"
-        city.update(last_cycle_at=iso(at), mode="stale" if now - at > CYCLE_LATE else mode,
-                    feed=fields(row, "pending_before", "success", "checked", "offers", "due",
-                                "routed", "routed_gar", "outside_archive", "added_events"))
-        break
-    return city
 
 
 def _pipeline(events, now, access):
@@ -193,6 +174,11 @@ def _pipeline(events, now, access):
                         cities[id]["pipeline"]["links"] = record
             continue
 
+        # Approved-file intake is an independent stage, never substitute it for native Yandex.
+        feed = event.get("engels")
+        if isinstance(feed, dict) and feed.get("city") == "engels" and feed.get("source") == "approved_file":
+            cities["engels"]["approved_feed"] = {"at": iso(finished), "status": status(feed.get("status")), "stale": now - finished > CYCLE_LATE,
+                **fields(feed, "pending_before", "success", "checked", "offers", "due", "routed", "routed_gar", "outside_archive", "added_events")}
         if not isinstance(collection, (dict, list)) and not isinstance(actuality, list):
             continue
         last_cycle = finished
@@ -263,7 +249,7 @@ def _pipeline(events, now, access):
         else:
             mode = "current"
         city["mode"] = mode
-    return source, [*cities.values(), _feed(events, now)]
+    return source, list(cities.values())
 
 
 def _disk(path):
@@ -282,7 +268,7 @@ def _scalar(path):
 def _memory(inputs):
     values = {}
     for row in _text(inputs.proc / "meminfo", 8192).splitlines():
-        if match := re.fullmatch(r"(MemTotal|MemAvailable): +([0-9]{1,12}) kB", row):
+        if match := re.fullmatch(r"(MemTotal|MemAvailable|SwapTotal|SwapFree): +([0-9]{1,12}) kB", row):
             values[match[1]] = int(match[2]) * 1024
     pressure = None
     for row in _text(inputs.proc / "pressure" / "memory", 1024).splitlines():
@@ -303,6 +289,7 @@ def _memory(inputs):
                 if key in names and re.fullmatch(r"[0-9]{1,15}", raw):
                     stats[key] = int(raw)
     return {"total_bytes": values.get("MemTotal"), "available_bytes": values.get("MemAvailable"),
+            "swap_total_bytes": values.get("SwapTotal"), "swap_used_bytes": values["SwapTotal"]-values["SwapFree"] if values.get("SwapTotal", -1) >= values.get("SwapFree", 0) and "SwapFree" in values else None,
             "pressure_some_avg10": pressure, "monitor_used_bytes": _scalar(cgroup / "memory.current") if cgroup else None,
             "monitor_limit_bytes": limit, "monitor_anon_bytes": stats.get("anon"), "monitor_file_bytes": stats.get("file"),
             "monitor_swap_bytes": _scalar(cgroup / "memory.swap.current") if cgroup else None,
@@ -329,6 +316,38 @@ def _release(path, now):
     return {"observed_at": iso(at) if any(values.values()) else None, **values}
 
 
+def _ops_facts(path, now):
+    data = _json(_bounded(path, MARKER_BYTES)[0])
+    at = timestamp(data.get("observed_at"))
+    if at is None or at > now:
+        return {"observed_at": None, "stale": True, "services": {}, "airflow": {}, "tls": {}}
+    services = {}
+    for key in ("monitoring", "api", "clickhouse", "airflow", "qwen"):
+        row = data.get("services", {}).get(key) if isinstance(data.get("services"), dict) else None
+        if not isinstance(row, dict): continue
+        state = row.get("state")
+        services[key] = {"state": state if state in ("running", "active", "inactive", "failed", "exited", "restarting") else "unknown",
+                         **fields(row, "memory_bytes", "memory_limit_bytes", "swap_bytes", "oom_kill", "cpu_quota_us")}
+    a = data.get("airflow") if isinstance(data.get("airflow"), dict) else {}
+    checked = timestamp(a.get("quality_checked_at"))
+    generated = timestamp(a.get("generated_at"))
+    fresh = checked is not None and generated is not None and checked <= generated <= now
+    cities = {}
+    for key in CITY_IDS:
+        row = a.get("cities", {}).get(key) if isinstance(a.get("cities"), dict) else None
+        if not fresh or not isinstance(row, dict): continue
+        quality = row.get("quality")
+        cities[key] = {"quality": quality if quality in ("ok", "unhealthy", "error") else "unknown",
+                       **fields(row,"accepted_cards","confirmed_rechecks","unknown_rechecks")}
+    airflow = {"generated_at": iso(generated) if fresh else None, "quality_checked_at": iso(checked) if fresh else None,
+               "status": a.get("status") if fresh and a.get("status") in ("ok", "degraded", "unknown") else "unknown",
+               "cities": cities}
+    t = data.get("tls") if isinstance(data.get("tls"), dict) else {}
+    expiry = timestamp(t.get("expires_at"))
+    tls = {"status": t.get("status") if t.get("status") in ("verified", "unavailable", "unknown") else "unknown", "expires_at": iso(expiry)}
+    return {"observed_at": iso(at), "stale": now-at > timedelta(minutes=10), "services": services, "airflow": airflow, "tls": tls}
+
+
 def get_snapshot(inputs: Inputs, now=None):
     now = now or datetime.now(timezone.utc)
     access = timestamp(_text(inputs.access_marker))
@@ -337,6 +356,7 @@ def get_snapshot(inputs: Inputs, now=None):
     return {"schema": 1, "fixture": False, "generated_at": iso(now), "source": source, "cities": cities,
             "system": {"disk": _disk(inputs.disk), "memory": _memory(inputs),
                        "verified_backup": _verified(inputs.facts / "verified-backup.json", now),
+                       "operations": _ops_facts(inputs.facts / "operations.json", now),
                        "release": _release(inputs.facts / "active-release.json", now)}}
 
 

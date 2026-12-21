@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { announceAction } from '../utils/actionNotice';
 import L from 'leaflet';
-import { ArrowLeft, ChevronDown, ChevronUp, Columns2, LocateFixed, MapPin, Maximize, Minimize, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, Columns2, LocateFixed, MapPin, Maximize, Minimize, PanelLeft, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import { fetchMarketLayers } from '../api';
 import { AddressSearch, type Place } from './AddressSearch';
 import { MarketMapArea, MarketMapCompare, deltaText, marketDate, type MapSelection } from './MarketMapArea';
@@ -13,6 +14,7 @@ import { SOURCE_NAMES, radarDayLabel } from '../utils/radar';
 import { useSectionFilters } from '../context/GeoEstateContext';
 import { useSessionCityValue } from '../utils/useSessionCityValue';
 import { DistrictPanels, DistrictReportPeriod, DistrictSearch, districtSelection, findDistrict, useDistrictMap, useDistrictPolygons, type DistrictFeature } from './MarketDistricts';
+import { MapSheet, mapSheetHeight, mobileMap, type MapDetent } from './MapSheet';
 import './market-map.css';
 
 const CITY_MAP_VIEW: Record<string, { center: [number, number]; zoom: number }> = {
@@ -58,6 +60,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapShell = useRef<HTMLElement>(null);
   const previousCity = useRef(selectedCity);
+  const cityViews = useRef(new Map<string,{center:L.LatLng,zoom:number}>());
   const savedPins = useRef(new Map<string, MapSelection[]>());
   const mapRef = useRef<L.Map>(null);
   const tiles = useRef<L.TileLayer>(null);
@@ -69,6 +72,11 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const drawerTrigger = useRef<HTMLElement | null>(null);
   const fullscreenTrigger = useRef<HTMLButtonElement>(null);
   const filterTrigger = useRef<HTMLButtonElement>(null);
+  const sheetFilter = useRef<HTMLButtonElement>(null);
+  const sheetHandle = useRef<HTMLButtonElement>(null);
+  const detentBeforeFilters = useRef<MapDetent>('peek');
+  const [detent, setDetent] = useState<MapDetent>('peek');
+  const [desktopCompact, setDesktopCompact] = useState(false);
   const [publicFilters, setPublicFilters] = useSectionFilters('map');
   const resolution = Number(publicFilters.scale ?? 8);
   const districtsAvailable = selectedCity !== 'engels';
@@ -91,8 +99,6 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const [selection, setSelected] = useState<(MapSelection & { city: string; scope: string })>();
   const [gridPins, setPins] = useState<MapSelection[]>([]);
   const [pair, setPair] = useSessionCityValue('geoestate-district-pair-v1', selectedCity, NO_DISTRICTS);
-  const [expanded, setExpanded] = useState(false);
-  const compactTrigger = useRef<HTMLButtonElement>(null);
   const compareTrigger = useRef<HTMLButtonElement>(null);
   const [comparisonScope, setComparisonScope] = useState<string>();
   const currentScope = selectedCity + ':' + scope;
@@ -124,7 +130,6 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     });
   }, [districtMode, gridPins, pair, districts.byId]);
   const paired = districtMode && compare && pins.length === 2;
-  const compact = (paired || (districtMode && !!selected && !compare)) && !radarTarget && !targetUnavailable && !controlsOpen;
   const features = useMemo(() => districtMode ? [] : data?.features ?? [], [data, districtMode]);
   const byCell = useMemo(() => new Map(features.map(feature => [feature.properties.h3_index, feature])), [features]);
   const chosen = selected && byCell.get(selected.cell);
@@ -132,27 +137,49 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     ? features.filter(f => f.properties.infrastructure_available) : features).map(f => f.properties)), [metric, features]);
   const filterCount = Object.values(bounds).filter(v => v !== undefined).length;
 
+  const focusFilter = () => (mobileMap() ? sheetFilter : filterTrigger).current?.focus({ preventScroll: true });
+  const closeFilters = () => {
+    setControlsOpen(false);
+    setDetent(detentBeforeFilters.current);
+    mapShell.current?.querySelector('.map-sheet-content')?.scrollTo(0, 0);
+    focusFilter();
+  };
+  const openFilters = () => {
+    if (controlsOpen) { closeFilters(); return; }
+    setDraft({ min_price: String(bounds.min_price ?? ''), max_price: String(bounds.max_price ?? ''),
+      min_area: String(bounds.min_area ?? ''), max_area: String(bounds.max_area ?? ''), rooms: room });
+    setFiltersInvalid(false);
+    detentBeforeFilters.current = detent;
+    setControlsOpen(true);
+    setDetent('full');
+    mapShell.current?.querySelector('.map-sheet-content')?.scrollTo(0, 0);
+    focusFilter();
+  };
+
   const closeDrawer = useCallback(() => {
     if (compare) {
       setCompare(false);
-      if (districtMode) {
-        setPair({ ids: pins.map(pin => pin.cell), open: false });
-        setExpanded(false);
-        // The narrow header restores this button only after the next render.
-        requestAnimationFrame(() => compareTrigger.current?.focus({ preventScroll: true }));
-        drawerTrigger.current = null;
-        return;
-      }
-    } else { setSelected(undefined); setExpanded(false); }
+      if (districtMode) setPair({ ids: pins.map(pin => pin.cell), open: false });
+      if (mobileMap()) setDetent('middle');
+    } else {
+      setSelected(undefined);
+      if (mobileMap()) setDetent(initialListing || targetUnavailable ? 'middle' : 'peek');
+    }
     const trigger = drawerTrigger.current;
-    // Restoring focus to the address input would reopen its suggestions. In
-    // fullscreen that would consume the next Escape instead of closing the map.
-    const reopensSearch = trigger instanceof HTMLInputElement && ['market-location','market-district-name'].includes(trigger.id);
-    const focus = trigger && !reopensSearch && mapShell.current?.contains(trigger) && trigger.getClientRects().length
-      ? trigger : fullscreenTrigger.current;
-    focus?.focus({ preventScroll: true });
     drawerTrigger.current = null;
-  }, [compare, districtMode, pins, setPair, setCompare]);
+    const previouslyFocused = document.activeElement;
+    requestAnimationFrame(() => {
+      const currentFocus = document.activeElement;
+      // This is a fallback. Do not steal focus from a control the user
+      // already reached while the old drawer was being removed.
+      if (currentFocus instanceof HTMLElement && currentFocus !== previouslyFocused &&
+        currentFocus !== document.body && currentFocus !== document.documentElement) return;
+      // Opening the address combobox again would consume the next Escape.
+      const appropriate = trigger && !(trigger instanceof HTMLInputElement) ? trigger : compare ? compareTrigger.current : null;
+      const fallback = mobileMap() ? sheetHandle.current : fullscreenTrigger.current;
+      (appropriate?.isConnected && appropriate.getClientRects().length ? appropriate : fallback)?.focus({ preventScroll: true });
+    });
+  }, [compare, districtMode, pins, setPair, setCompare, initialListing, targetUnavailable]);
 
   useEffect(() => {
     const container = mapContainer.current;
@@ -166,9 +193,8 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       className: 'geoestate-basemap', referrerPolicy: 'strict-origin-when-cross-origin', maxZoom: 19,
     });
     tiles.current = basemap;
-    if (!marketLayerAvailable) {
-      // A city map is useful even if the market API is offline. Distinguish
-      // unavailable street tiles from intentionally missing listing points.
+    {
+      // Street tiles may fail independently of the market API.
       basemap.on('load', () => {
         const images = basemap.getContainer()?.querySelectorAll<HTMLImageElement>('img');
         setTileError(!!images?.length && !Array.from(images).some(image => image.naturalWidth > 0));
@@ -183,6 +209,11 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       }
     };
     container.addEventListener('mousedown', focusWithoutScroll, true);
+    const collapseOnPan = () => {
+      if (!mobileMap() || mapShell.current?.dataset.controls === 'true') return;
+      setDetent('peek');
+    };
+    map.on('dragstart', collapseOnPan);
     const size = new ResizeObserver(([entry]) => {
       // Going back to a saved offer hides the map. Do not replace a real
       // viewport with a zero-size one or shift the restored map centre on reopen.
@@ -205,26 +236,31 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       marker?.setAttribute('data-offer-id', pointer.listing.offer_id);
       marker?.setAttribute('data-source', pointer.listing.source ?? '');
     }
-    map.setView(pointer.point, pointer.listing ? 16 : 14, { animate: motion() });
+    map.setView(pointer.point, pointer.listing ? 16 : 14, { animate: !mobileMap() && motion() });
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
     const cityChanged = previousCity.current !== selectedCity;
     if (cityChanged) {
+      if(map && !initialListing) cityViews.current.set(previousCity.current,{center:map.getCenter(),zoom:map.getZoom()});
       previousCity.current = selectedCity;
       background.current = null;
       browsePoint.current = null;
       setPins(savedPins.current.get(`${selectedCity}:${scope}`) ?? []);
+      setControlsOpen(false);
+      setDesktopCompact(false);
+      setDetent('peek');
     }
     const before = background.current;
     if (initialListing && map && !before) {
       background.current = { city: selectedCity, center: map.getCenter(), zoom: map.getZoom(),
         pointer: browsePoint.current, selection, label: locationLabel, compare };
     }
-    if (!initialPoint && !initialListing && !before && !cityChanged) return;
+    if (!initialPoint && !initialListing && !targetUnavailable && !before && !cityChanged) return;
     setSelected(undefined); setCompare(false); setLocationLabel(''); setNotice('');
     setRadarTarget(initialListing);
+    if (initialPoint || initialListing || targetUnavailable) setDetent('middle');
     pendingSearch.current = null;
     addressMarker.current?.remove();
     const view = CITY_MAP_VIEW[selectedCity] ?? CITY_MAP_VIEW.moscow;
@@ -239,10 +275,12 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       if (before.pointer) { mark(before.pointer); pendingSearch.current = null; }
       map?.setView(before.center, before.zoom, { animate: false });
       setSelected(before.selection); setLocationLabel(before.label); setCompare(before.compare);
+      setDetent(before.selection || before.compare ? 'middle' : 'peek');
     } else if (cityChanged) {
-      map?.setView(view.center, view.zoom, { animate: false });
+      const cached=cityViews.current.get(selectedCity);
+      map?.setView(cached?.center??view.center, cached?.zoom??view.zoom, { animate: false });
     }
-  }, [selectedCity, initialPoint, initialListing, initialLabel, mark]);
+  }, [selectedCity, initialPoint, initialListing, initialLabel, targetUnavailable, mark]);
 
   useEffect(() => {
     if (previousScope.current === scope) return;
@@ -258,24 +296,35 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     if (!visible || !districtMode || pins.length !== 2 || pair?.open !== true ||
         initialPoint || initialListing || pendingSearch.current) return;
     setCompare(true);
-  }, [visible, districtMode, pins, pair, initialPoint, initialListing]);
+    setDetent('middle');
+  }, [visible, districtMode, pins, pair, initialPoint, initialListing, setCompare]);
+
+  const selectionPadding = useCallback((map: L.Map, position: MapDetent) => {
+    const { x, y } = map.getSize();
+    if (!mobileMap()) {
+      const side = Math.min(365, Math.max(18, (x - 140) / 2));
+      return { paddingTopLeft: L.point(side, 28), paddingBottomRight: L.point(side, 36) };
+    }
+    if (window.matchMedia('(orientation: landscape) and (max-height: 550px)').matches) {
+      return { paddingTopLeft: L.point(Math.min(x * .48, 410) + 8, 55), paddingBottomRight: L.point(68, 32) };
+    }
+    // In the full detent the thin strip beside search remains unobstructed.
+    const start = position === 'full' ? L.point(Math.min(248, x - 96) + 13, 4) : L.point(14, 62);
+    return { paddingTopLeft: start,
+      paddingBottomRight: L.point(62, Math.min(y - 27, mapSheetHeight(position, y) + 22)) };
+  }, []);
 
   useEffect(() => {
-    if (!paired || !visible) { setExpanded(false); return; }
+    if (!paired || !visible || detent === 'peek' && mobileMap()) return;
     const map = mapRef.current;
     const points = pins.flatMap(pin => pin.point ? [pin.point] : []);
     if (!map || points.length !== 2 || radarTarget || initialListing) return;
     const id = requestAnimationFrame(() => {
-      const { x, y } = map.invalidateSize({ pan: false }).getSize();
-      // Keep both markers in the strip not covered by the inspector and tools.
-      const narrow = window.matchMedia('(max-width: 767px)').matches;
-      const side = Math.min(380, Math.max(0, (x - 164) / 2));
-      map.fitBounds(points, { animate: false, maxZoom: 13,
-        paddingTopLeft: narrow ? [28, 102] : [side, 38],
-        paddingBottomRight: narrow ? [82, Math.min(360, y * .44) + 60] : [side, 38] });
+      map.invalidateSize({ pan: false });
+      map.fitBounds(points, { animate: false, maxZoom: 13, ...selectionPadding(map, detent) });
     });
     return () => cancelAnimationFrame(id);
-  }, [paired, pins, visible, radarTarget, initialListing]);
+  }, [paired, pins, visible, radarTarget, initialListing, detent, fullscreen, selectionPadding]);
 
   useEffect(() => {
     if (!visible) { setFullscreen(false); return; }
@@ -297,12 +346,15 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
   const openSelection = useCallback((selection: MapSelection, preserveControls = false) => {
     drawerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSelected({ ...selection, city: selectedCity, scope });
-    setExpanded(false);
     if (districtMode && pair?.open === true && !initialListing && !initialPoint) {
       setPair({ ids: pins.map(pin => pin.cell), open: false });
     }
     setCompare(false);
-    if (!preserveControls) setControlsOpen(false);
+    if (!preserveControls) {
+      setControlsOpen(false);
+      setDetent('middle');
+      mapShell.current?.querySelector('.map-sheet-content')?.scrollTo(0, 0);
+    }
     setNotice('');
   }, [selectedCity, scope, districtMode, pair, setPair, pins, initialListing, initialPoint]);
 
@@ -311,10 +363,8 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     const map = mapRef.current;
     if (map) {
       const area = L.geoJSON(district);
-      const phone = window.matchMedia('(max-width: 767px)').matches && !radarTarget;
-      const padding = phone ? { paddingTopLeft: L.point(16, 86), paddingBottomRight: L.point(72, Math.min(360, map.getSize().y * .44) + 35) }
-        : { padding: L.point(25, 45) };
-      map.fitBounds(area.getBounds(), { maxZoom: 14, ...padding, animate: motion() });
+      const padding = selectionPadding(map, 'middle');
+      map.fitBounds(area.getBounds(), { maxZoom: 14, ...padding, animate: !mobileMap() && motion() });
     }
     openSelection(districtSelection(district));
   };
@@ -365,8 +415,9 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       const p = feature.properties;
       const unknown = metric === 'urban_quality' && !p.infrastructure_available || metric === 'liquidity' && p.liquidity_pct == null;
       const color = metric === 'change' ? changeColor(p.change_pct) : unknown ? '#78818d' : scale.colorOf(p);
-      return { fillColor: color, weight: resolution === 9 ? .6 : 1, opacity: .8, color: '#f4f6f7',
-        fillOpacity: (metric === 'change' && p.change_pct == null) || unknown ? .28 : .70 };
+      const muted = !!chosen && chosen.properties.h3_index !== p.h3_index;
+      return { fillColor: color, weight: resolution === 9 ? .6 : 1, opacity: muted ? .45 : .8, color: '#f4f6f7',
+        fillOpacity: (metric === 'change' && p.change_pct == null) || unknown ? (muted ? .17 : .28) : muted ? .38 : .70 };
     }
     const group = L.geoJSON({ type: 'FeatureCollection', features } as unknown as GeoJSON.GeoJsonObject, {
       style: feature => feature ? style(feature as unknown as MarketFeature) : {},
@@ -387,7 +438,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       },
     }).addTo(map);
     return () => { group.remove(); };
-  }, [features, metric, scale, resolution, openSelection]);
+  }, [features, metric, scale, resolution, openSelection, chosen]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -451,6 +502,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
     const map = mapRef.current;
     if (!map || row.latitude == null || row.longitude == null) return;
     const point = L.latLng(row.latitude, row.longitude);
+    if (mobileMap()) setDetent('middle');
     map.setView(point, 16, { animate: false });
     mapPoints.current?.eachLayer(item => {
       const m = item as L.CircleMarker;
@@ -475,67 +527,84 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       setPair({ ids: pins.map(pin => pin.cell), open: pins.length === 2 });
     }
     setCompare(true);
-    setExpanded(false);
     setControlsOpen(false);
+    setDetent('middle');
+    mapShell.current?.querySelector('.map-sheet-content')?.scrollTo(0, 0);
   };
   const canSelectCenter = districtMode ? districts.boundaryStatus === 'ready' : !!data && layer.status === 'ready';
   useEffect(() => {
-    if (!visible || controlsOpen || (!selected && !compare)) return;
+    if (!visible || controlsOpen || detent === 'peek' && mobileMap() || (!selected && !compare)) return;
     const id = compare ? 'market-map-compare' : 'market-map-area';
     const target = mapShell.current?.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     if (target && !target.contains(document.activeElement)) target.focus({ preventScroll: true });
   }, [visible, selected?.cell, compare]);
 
+  useEffect(() => {
+    if (!visible || detent === 'peek' || controlsOpen || compare || !mobileMap()) return;
+    const map = mapRef.current;
+    const point = pendingSearch.current?.point ?? (radarTarget ? addressMarker.current?.getLatLng() : undefined) ?? selected?.point;
+    if (!map || !point) return;
+    const id = requestAnimationFrame(() => map.panInside(point, { ...selectionPadding(map, detent), animate: false }));
+    return () => cancelAnimationFrame(id);
+  }, [visible, detent, controlsOpen, compare, selected?.cell, selected?.point, radarTarget, fullscreen, selectionPadding]);
 
   useEffect(() => {
-    if (!visible || !(fullscreen || controlsOpen || selected || compare)) return;
+    if (!visible || !(fullscreen || controlsOpen || selected || compare || detent !== 'peek' && mobileMap())) return;
     function escape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented || event.target instanceof HTMLSelectElement) return;
       if (event.target instanceof HTMLElement && event.target.closest('dialog[open]')) return;
       event.preventDefault();
-      if (controlsOpen) { setControlsOpen(false); filterTrigger.current?.focus({ preventScroll: true }); }
-      else if (expanded && compactTrigger.current?.getClientRects().length) {
-        setExpanded(false);
-        compactTrigger.current.focus({ preventScroll: true });
-      } else if (selected || compare) closeDrawer();
+      if (controlsOpen) closeFilters();
+      else if (mobileMap() && detent === 'full') { setDetent('middle'); sheetHandle.current?.focus({ preventScroll: true }); }
+      else if (selected || compare) closeDrawer();
+      else if (mobileMap() && detent === 'middle') { setDetent('peek'); sheetHandle.current?.focus({ preventScroll: true }); }
       else { setFullscreen(false); fullscreenTrigger.current?.focus({ preventScroll: true }); }
     }
-    window.addEventListener('keydown',escape);
-    return () => window.removeEventListener('keydown',escape);
-  },[visible,fullscreen,controlsOpen,selected,compare,closeDrawer,expanded]);
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [visible, fullscreen, controlsOpen, selected, compare, closeDrawer, detent]);
 
-  const fullscreenButton = <button ref={fullscreenTrigger} type="button" className="theme-control" aria-label={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
-          onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFullscreen(value => !value); }}>{fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}</button>;
+  const view = CITY_MAP_VIEW[selectedCity] ?? CITY_MAP_VIEW.moscow;
+  const title = marketLayerAvailable ? 'Карта рынка' : 'Карта Энгельса';
+  const recenter = selectedCity === 'engels' ? 'Вернуться к центру Энгельса' : 'Вернуться к центру города';
+  const tools = <div className="market-interaction">
+    <button ref={fullscreenTrigger} type="button" className="market-float market-center" aria-label={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+      title={fullscreen ? 'Выйти из полноэкранного режима' : 'На весь экран'}
+      onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFullscreen(value => !value); }}>
+      {fullscreen ? <Minimize size={17} aria-hidden="true" /> : <Maximize size={17} aria-hidden="true" />}
+    </button>
+    <button type="button" className="market-float market-center" aria-label={recenter} title={recenter}
+      onClick={() => { if (mobileMap() && !controlsOpen) setDetent('peek'); mapRef.current?.setView(view.center, view.zoom, { animate: motion() }); }}>
+      <LocateFixed size={19} aria-hidden="true" />
+    </button>
+    {marketLayerAvailable && <button type="button" className="market-float market-center" aria-label="Выбрать область в центре" title="Выбрать область в центре" onClick={() => {
+      const center = mapRef.current?.getCenter();
+      if (center && canSelectCenter) selectAt({ point: [center.lat, center.lng], label: 'Область в центре карты' });
+    }} disabled={!canSelectCenter}><MapPin size={19} aria-hidden="true" /></button>}
+  </div>;
   const canvas = <div ref={mapContainer} className="market-map" role="region" aria-label="Карта недвижимости" aria-describedby="market-keyboard-help" data-testid="market-map" />;
+  const tileWarning = tileError && <div role="status" className="market-tile-warning">
+    <p>Не удалось загрузить карту улиц.</p>
+    <button type="button" className="control-button mt-2" onClick={() => { setTileError(false); tiles.current?.redraw(); }}>Повторить</button>
+  </div>;
   if (!marketLayerAvailable) {
-    const view = CITY_MAP_VIEW[selectedCity];
     return <section ref={mapShell} className="market-canvas market-base-only" aria-labelledby="market-title" data-fullscreen={fullscreen}>
-      {canvas}
+      {canvas}{tools}<h1 id="market-title" className="sr-only">{title}</h1>
       <p id="market-keyboard-help" className="sr-only">Перемещайтесь стрелками, меняйте масштаб клавишами плюс и минус.</p>
-      <div className="market-float market-nav">
-        <header className="market-nav-head">
-          <h1 id="market-title">Карта Энгельса</h1>
-          {fullscreenButton}
-        </header>
-        <p className="market-muted">Слой рынка Энгельса пока недоступен.</p>
-        <p className="market-muted">Координаты объявлений не подтверждены.</p>
-        {onOpenObservations && <button type="button" className="control-button mt-2" onClick={onOpenObservations}>Смотреть объявления</button>}
-        {onOpenArchive && <button type="button" className="control-button mt-2" onClick={onOpenArchive}>Открыть архив цен</button>}
-        {tileError && <div role="status" className="mt-2">
-          <p>Не удалось загрузить карту улиц.</p>
-          <button type="button" className="control-button mt-2" onClick={() => { setTileError(false); tiles.current?.redraw(); }}>Повторить</button>
-        </div>}
-      </div>
-      <div className="market-interaction">
-        <button type="button" className="market-float market-center" aria-label="Вернуться к центру Энгельса" title="Вернуться к центру Энгельса"
-          onClick={() => mapRef.current?.setView(view.center, view.zoom, { animate: motion() })}>
-          <LocateFixed size={19} aria-hidden="true" />
-        </button>
-      </div>
+      <MapSheet detent={detent} onDetent={setDetent} handleRef={sheetHandle}
+        description={<><strong>{title}</strong><span>{tileError ? 'Карта улиц не загрузилась' : 'Только карта улиц'}</span></>}>
+        <div className="market-float market-nav">
+          <p className="market-caption" aria-hidden="true">{title}</p>
+          <p className="market-muted">Слой рынка Энгельса пока недоступен.</p>
+          <p className="market-muted">Координаты объявлений не подтверждены.</p>
+          {onOpenObservations && <button type="button" className="control-button mt-2" onClick={onOpenObservations}>Смотреть объявления</button>}
+          {onOpenArchive && <button type="button" className="control-button mt-2" onClick={onOpenArchive}>Открыть архив цен</button>}
+          {tileWarning}
+        </div>
+      </MapSheet>
     </section>;
   }
 
-  const targetBeforeControls = districtMode && !!(selected || compare);
   const targetBanner = radarTarget && !controlsOpen && <div className="market-radar-target" data-testid="radar-map-target" data-offer-id={radarTarget.offer_id} data-source={radarTarget.source}>
         <MapPin size={16} aria-hidden="true" />
         <div><p><strong>{initialListingOrigin === 'favorites' ? 'Сохранённое объявление' : selectedCity === 'engels' ? 'Наблюдение из радара' : 'Предложение из радара'}</strong></p><p>{radarTarget.address}</p><p className="market-muted">{formatRub(radarTarget.actual_price)} · {SOURCE_NAMES[radarTarget.source ?? ''] ?? 'Выгрузка'} · №{radarTarget.offer_id}</p>
@@ -548,42 +617,62 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
         }}><X size={15} aria-hidden="true" /></button>
       </div>;
 
-  return <section ref={mapShell} className="market-canvas" aria-labelledby="market-title" data-fullscreen={fullscreen} data-drawer={!!selected || compare} data-controls={controlsOpen}>
-    {canvas}
+  const visibleCount = districtMode ? districts.report?.listings_count : data?.listings_count;
+  const areaSummary = notice || (tileError ? 'Карта улиц не загрузилась' : '') || (visibleCount == null ? (districtMode ? districts.status === 'error' || districts.boundaryStatus === 'error' : layer.status === 'error') ? 'Данные не загрузились' : 'Загружаем данные…' :
+    `${formatNum(visibleCount)} объявл. · ${districtMode ? `${districts.features.length} районов` : `Зон: ${formatNum(data?.features.length)}`}`);
+  const filterButton = (inSheet: boolean) => <button ref={inSheet ? sheetFilter : filterTrigger} type="button"
+    className={inSheet ? "theme-control map-peek-filter" : "control-button map-settings-filter"} aria-expanded={controlsOpen}
+    aria-controls={controlsOpen ? "map-controls" : undefined}
+    aria-label={inSheet ? `Фильтры${filterCount ? ` · ${filterCount}` : ''}` : undefined}
+    onClick={openFilters}>
+    <SlidersHorizontal size={17} aria-hidden="true" />{!inSheet && <span>Фильтры</span>}{filterCount > 0 && (inSheet ? <span aria-hidden="true">{filterCount}</span> : ` · ${filterCount}`)}
+  </button>;
+  const inspection = districtMode ? <DistrictPanels layer={districts} selected={selected} compare={compare} pins={pins} onClose={closeDrawer} onToggle={togglePin} onCompare={()=>openCompare()} onRetry={()=>setRefresh(value=>value+1)}/>
+    : compare ? <MarketMapCompare pins={pins} features={features} onClose={closeDrawer} onRemove={togglePin} />
+    : selected && <MarketMapArea key={`${selected.cell}:${JSON.stringify(query)}:${minListings}:${refresh}`}
+      selection={selected} feature={chosen} query={query} pins={pins} observations={markers.length} onCompare={togglePin}
+      onClose={closeDrawer} onMarkers={onMarkers} onLocate={locateListing} requestKey={refresh}
+      onEvaluate={onEvaluateHexagon && selected.point ? () => onEvaluateHexagon(selected.point![0], selected.point![1], selected.cell) : undefined} />;
+  return <section ref={mapShell} className="market-canvas" aria-labelledby="market-title" data-fullscreen={fullscreen}
+    data-drawer={!!selected || compare} data-controls={controlsOpen} data-nav-compact={desktopCompact && !controlsOpen}>
+    {canvas}{tools}<h1 id="market-title" className="sr-only">{title}</h1>
     <p id="market-keyboard-help" className="sr-only">Перемещайтесь стрелками. Чтобы открыть данные, нажмите «Выбрать область в центре».</p>
-    <div className="market-float market-nav" data-compact={compact && !expanded} data-districts={districtMode}>
-      {compact && <button type="button" className="theme-control district-expand" ref={compactTrigger} aria-expanded={expanded}
-        aria-label={expanded ? 'Свернуть панель карты' : 'Развернуть панель карты'} onClick={() => setExpanded(value => !value)}>
-        {expanded ? <ChevronUp size={18} aria-hidden="true"/> : <ChevronDown size={18} aria-hidden="true"/>}
-      </button>}
-      <header className="market-nav-head">
-        <h1 id="market-title">Карта рынка</h1>
-        {fullscreenButton}
-      </header>
-      {targetBeforeControls && targetBanner}
-      <div className="district-mode" role="group" aria-label="Границы на карте">
-        <button type="button" className="control-button" aria-pressed={!districtMode} onClick={() => setPublicFilters({ geography: undefined })}>Сетка H3</button>
-        <button type="button" className="control-button" aria-pressed={districtMode} disabled={!districtsAvailable}
-          aria-describedby={!districtsAvailable ? 'engels-district-note' : undefined} onClick={() => setPublicFilters({ geography: 'districts' })}>Районы</button>
-      </div>
-      {!districtsAvailable && <p id="engels-district-note" className="market-muted">Границы внутригородских районов Энгельса не подтверждены.</p>}
+    <div className="market-search" data-map-occluder>
       {districtMode ? <DistrictSearch key={selectedCity} features={districts.features} onSelect={selectDistrict}/>
         : <AddressSearch key={selectedCity} inputId="market-location" label="Поиск адреса" city={selectedCity} selectedLabel={locationLabel}
           onDraftChange={ignoreDraft} suggestions={noSuggestions} onSelect={locateAddress} />}
+    </div>
+    <MapSheet detent={detent} onDetent={next => {
+      if (controlsOpen && next !== 'full') setControlsOpen(false);
+      setDetent(next);
+    }} handleRef={sheetHandle} actions={filterButton(true)} description={<>
+      <strong>{compare ? 'Сравнение' : selected?.label ?? metrics.find(option => option.id === metric)?.label}</strong>
+      <span aria-live="polite">{areaSummary}</span></>}>
+      <div className="market-inspection"><div className="market-target-slot">{targetBanner}
+        {targetUnavailable && onReturnToOffer && !controlsOpen && <div className="market-radar-target market-radar-target-unavailable">
+          <p role="status">Точка этого объявления недоступна.</p>
+          <button type="button" className="link-action market-return-offer" onClick={onReturnToOffer}><ArrowLeft size={16} aria-hidden="true" /> Назад к объявлению</button>
+        </div>}
+      </div>{inspection}</div>
+      <div className="market-settings">
+      <div className="market-float market-nav">
+        <header className="market-nav-head">
+          <p className="market-caption" aria-hidden="true">{title}</p>
+          <button type="button" className="theme-control" aria-label={desktopCompact ? 'Развернуть настройки карты' : 'Свернуть настройки карты'}
+            aria-controls="market-controls-content" aria-expanded={!desktopCompact || controlsOpen} onClick={() => { if (controlsOpen) closeFilters(); setDesktopCompact(value => !value); }}>
+            <PanelLeft size={17} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="market-nav-content" id="market-controls-content">
+      {districtsAvailable && <div className="district-mode" role="group" aria-label="Границы на карте">
+        <button type="button" className="control-button" aria-pressed={!districtMode} onClick={() => setPublicFilters({ geography: undefined })}>По зонам</button>
+        <button type="button" className="control-button" aria-pressed={districtMode} onClick={() => setPublicFilters({ geography: 'districts' })}>Районы</button>
+      </div>}
       <div className="market-nav-actions">
-        <button ref={filterTrigger} type="button" className="control-button" aria-expanded={controlsOpen} aria-controls="map-controls" onClick={event => {
-          event.currentTarget.focus({ preventScroll: true });
-          if (!controlsOpen) {
-            setDraft({ min_price: String(bounds.min_price ?? ''), max_price: String(bounds.max_price ?? ''),
-              min_area: String(bounds.min_area ?? ''), max_area: String(bounds.max_area ?? ''), rooms: room });
-            setFiltersInvalid(false);
-          }
-          setControlsOpen(open => !open);
-        }}>
-          <SlidersHorizontal size={16} aria-hidden="true" /> <span className="market-filter-label">Фильтры</span>{filterCount > 0 && ` · ${filterCount}`}</button>
+        {filterButton(false)}
         <button ref={compareTrigger} type="button" className="control-button" aria-pressed={compare} onClick={event => openCompare(event.currentTarget)}>
-          <Columns2 size={16} aria-hidden="true" className="market-compare-icon" />
-          <span className="market-compare-label">{districtMode ? 'Сравнить районы' : 'Сравнить области'}</span>{pins.length > 0 && ` · ${pins.length}`}</button>
+          <Columns2 size={16} aria-hidden="true" />
+          {districtMode ? 'Сравнить районы' : 'Сравнить области'}{pins.length > 0 && ` · ${pins.length}`}</button>
       </div>
       <label className="market-metric"><span>Слой</span><select aria-label="Слой карты" value={metric} onChange={event => setPublicFilters({ layer: event.target.value })}>
         {(districtMode ? metrics.filter(item => ['price','density','change'].includes(item.id)) : metrics).map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
@@ -591,11 +680,6 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
       {(metric === 'change' || districtMode) && <label className="market-metric market-period"><span>Период</span><select aria-label={districtMode ? 'Период сравнения районов' : 'Период изменения цен'} value={period} onChange={event => setPublicFilters({ period: event.target.value })}>
         {periodDays.map(days => <option value={days} key={days}>{days} дней</option>)}
       </select></label>}
-      {!targetBeforeControls && targetBanner}
-      {targetUnavailable && onReturnToOffer && !controlsOpen && <div className="market-radar-target market-radar-target-unavailable">
-        <p role="status">Точка этого объявления недоступна.</p>
-        <button type="button" className="link-action market-return-offer" onClick={onReturnToOffer}><ArrowLeft size={16} aria-hidden="true" /> Назад к объявлению</button>
-      </div>}
       {controlsOpen && <form id="map-controls" aria-label="Фильтры карты" className="market-filters" onSubmit={event => {
         event.preventDefault();
         const values = marketFilters(draft);
@@ -604,7 +688,8 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
           const { rooms, ...localBounds } = values;
           setBounds(localBounds);
           setPublicFilters({ rooms: rooms == null ? undefined : String(rooms) });
-          setControlsOpen(false); setNotice(''); filterTrigger.current?.focus({ preventScroll: true });
+          closeFilters(); setNotice('');
+          announceAction('filtersApplied');
         }
       }}>
         <div className="market-bounds">
@@ -627,19 +712,18 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
         {filtersInvalid && <p role="alert" className="market-muted">Проверьте границы: нижняя не может превышать верхнюю. Площадь до 500 м².</p>}
         <div className="market-nav-actions">
           <button type="submit" className="estimate-button">Применить фильтры</button>
-          <button type="button" className="control-button" onClick={() => { setDraft(emptyMarketFilters); setBounds({}); setPublicFilters({ rooms: undefined }); setFiltersInvalid(false); setNotice(''); }}>Сбросить</button>
+          <button type="button" className="control-button" onClick={() => {
+            const changed = filterCount > 0 || room !== '';
+            setDraft(emptyMarketFilters); setBounds({}); setPublicFilters({ rooms: undefined }); setFiltersInvalid(false); setNotice('');
+            if (changed) announceAction('filtersReset');
+          }}>Сбросить</button>
         </div>
       </form>}
-    </div>
-
-    <div className="market-interaction">
-      <button type="button" className="market-float market-center" aria-label="Выбрать область в центре" title="Выбрать область в центре" onClick={() => {
-        const center = mapRef.current?.getCenter();
-        if (center && canSelectCenter) selectAt({ point: [center.lat, center.lng], label: 'Область в центре карты' });
-      }} disabled={!canSelectCenter}><LocateFixed size={19} aria-hidden="true" /></button>
-    </div>
+        </div>
+      </div>
 
     <div className="market-bottom">
+      {tileWarning}
       <div className="market-float market-status">
         <div aria-live="polite">
           {districtMode ? districts.boundaryStatus === 'error' ? <p role="alert">Не удалось загрузить границы районов.</p>
@@ -649,16 +733,16 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
             : <><p><strong>{formatNum(districts.report?.listings_count)}</strong> объявл. · {districts.features.length} районов</p>
               <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p></>
             : layer.status === 'loading' ? <p>Загружаем данные карты…</p> : layer.status === 'error' ? <p role="alert">Не удалось загрузить данные карты.</p>
-            : data?.features.length ? <><p><strong>{formatNum(data.listings_count)}</strong> объявл. · {formatNum(data.features.length)} областей</p>
+            : data?.features.length ? <><p><strong>{formatNum(data.listings_count)}</strong> объявл. · Зон: {formatNum(data.features.length)}</p>
               <p className="market-muted">Последнее наблюдение: {marketDate(data.observed_at)}</p>
-              {metric === 'change' && <p className="market-muted">{data.period_end ? `Период до ${marketDate(data.period_end)}` : 'Нет дат для сравнения'} · {formatNum(features.filter(f => f.properties.change_pct != null).length)} областей с историей</p>}</>
+              {metric === 'change' && <p className="market-muted">{data.period_end ? `Период до ${marketDate(data.period_end)}` : 'Нет дат для сравнения'} · Зон с историей: {formatNum(features.filter(f => f.properties.change_pct != null).length)}</p>}</>
               : <p role="status">{selectedCity === 'engels' && !data ? 'Подтверждённой выборки для карты Энгельса нет.' : 'Нет областей с такими фильтрами.'}</p>}
           {notice && <p role="status" className="market-muted">{notice}</p>}
         </div>
         <button type="button" className="theme-control" disabled={districtMode ? districts.boundaryStatus === 'loading' || districts.status === 'loading' : layer.status === 'loading'} aria-label="Обновить карту" title="Обновить карту" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /></button>
       </div>
       {districtMode && districts.metadata && <details className="market-float market-legend">
-        <summary>{districts.metadata.title}</summary>
+        <summary>Легенда районов</summary>
         <p className="market-muted">{districts.metadata.scope}</p>
         <p className="market-muted"><DistrictReportPeriod report={districts.report} period={period}/></p>
         {districts.status === 'ready' && metric === 'change' && changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }}/>{band.label}</div>)}
@@ -667,7 +751,7 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
         <p className="market-muted">Серый цвет: нет данных или мало наблюдений. Источник границ: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a>, снимок получен {radarDayLabel(districts.metadata.retrieved_on)}.</p>
       </details>}
       {!districtMode && layer.status === 'ready' && data && <details className="market-float market-legend">
-        <summary>{metric === 'change' ? 'Изменение цен объявлений' : scale.title}</summary>
+        <summary>Легенда · {metric === 'change' ? 'Изменение цен' : scale.title}</summary>
         {metric === 'change' ? <>
           <p className="market-muted">{data.period_start && data.period_end ? `${marketDate(data.period_start)} — ${marketDate(data.period_end)}` : 'Нет дат наблюдений.'}</p>
           {changeBands.map(band => <div className="market-swatch" key={band.label}><i style={{ backgroundColor: band.color }} />{band.label}</div>)}
@@ -677,16 +761,12 @@ export function H3Map({ selectedCity, visible, marketLayerAvailable = true, onOp
           {scale.bands.map(({ from, to, color }) => <div className="market-swatch" key={color}><i style={{ backgroundColor: color }} />{from == null && to == null ? 'Один диапазон' : from == null ? `До ${formatNum(to)}` : to == null ? `От ${formatNum(from)}` : `${formatNum(from)} – ${formatNum(to)}`}</div>)}
           <p className="market-muted">{metric === 'urban_quality' ? 'Серые ячейки — индекса нет. Индекс инфраструктуры из готового слоя. Фильтры меняют видимые области, а не значения индекса.'
             : metric === 'liquidity' ? 'Доля снятых среди объявлений с известным статусом после фильтров. Снятое объявление не равно сделке.'
-              : 'Данные локальной выгрузки после фильтров. Ячейки сетки не являются официальными районами.'}</p>
+              : 'Данные выгрузки после фильтров. Зоны карты не являются официальными районами.'}</p>
         </>}
       </details>}
     </div>
 
-    {districtMode ? <DistrictPanels layer={districts} selected={selected} compare={compare} pins={pins} onClose={closeDrawer} onToggle={togglePin} onCompare={()=>openCompare()} onRetry={()=>setRefresh(value=>value+1)}/>
-      : compare ? <MarketMapCompare pins={pins} features={features} onClose={closeDrawer} onRemove={togglePin} />
-      : selected && <MarketMapArea key={`${selected.cell}:${JSON.stringify(query)}:${minListings}:${refresh}`}
-        selection={selected} feature={chosen} query={query} pins={pins} observations={markers.length} onCompare={togglePin}
-        onClose={closeDrawer} onMarkers={onMarkers} onLocate={locateListing} requestKey={refresh}
-        onEvaluate={onEvaluateHexagon && selected.point ? () => onEvaluateHexagon(selected.point![0], selected.point![1], selected.cell) : undefined} />}
+      </div>
+    </MapSheet>
   </section>;
 }

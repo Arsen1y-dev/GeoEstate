@@ -1,3 +1,4 @@
+import { availabilityLabel } from '../utils/availability';
 import { useId, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { FileText, Printer, X } from 'lucide-react';
@@ -63,6 +64,8 @@ function snapshot({ city, cityLabel, label, result, radarEstimate, previousRadar
     headline: prediction ? 'Прогноз модели' : 'Оценка из радара',
     forecast: prediction ? `≈ ${formatRub(range?.price ?? presentationPrice(current, current, current).price)}` : formatRub(current),
     calculatedAt: prediction ? observationDate(result?.savedAt) : null,
+    version: prediction?.model_version?.slice(0,10), calculation: prediction?.calculation_id?.slice(0,10),
+    availabilityLabel: result?.listingReference?availabilityLabel(result.listingReference):null,
     asking: money(price) ? formatRub(price) : undefined,
     priceLabel,
     previous,
@@ -124,9 +127,9 @@ export function ApartmentReport(props: ReportProps) {
           <div className="apartment-report-forecast">
             <dt>{report.headline}</dt>
             <dd>{report.forecast}</dd>
-            {report.calculatedAt && <dd className="apartment-report-sub">Расчёт от {report.calculatedAt}</dd>}
+            {report.calculatedAt && <dd className="apartment-report-sub">Расчёт от {report.calculatedAt}{report.version && ` · Модель ${report.version} · Расчёт ${report.calculation??"—"}`}</dd>}
           </div>
-          {report.asking && <div><dt>{report.priceLabel}</dt><dd>{report.asking}</dd></div>}
+          {report.asking && <div><dt>{report.priceLabel}</dt><dd>{report.asking}</dd>{report.availabilityLabel && <dd className="apartment-report-sub">{report.availabilityLabel}</dd>}</div>}
           {report.range && <div><dt>Диапазон оценки</dt><dd>{report.range}</dd></div>}
           {report.previous && <div><dt>Прежняя оценка из радара</dt><dd>{report.previous}</dd></div>}
         </dl>
@@ -145,7 +148,7 @@ export function ApartmentReport(props: ReportProps) {
             <li>Что входит в цену и возможен ли торг?</li>
           </ul>
         </section>
-        <footer>Модель опирается на цены объявлений, не сделок. В отчёте приведены сохранённые наблюдения: доступность и текущие цены предложений не подтверждены.</footer>
+        <footer>Модель опирается на цены объявлений, не сделок. Цены и статусы могут измениться. Перед просмотром уточните условия у продавца.</footer>
       </article>}
     </dialog>, window.document.body)}
   </>;

@@ -15,10 +15,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from . import offer_quality as quality, quality_projection
 from .market_map import BBOX, _signature
 from .market_city import (City, ENGELS, LOCALITY_FIELDS, engels_boundary, engels_row, matching_event,
                           require_market_city, require_model_city)
-from .valuation_catalog import _catalog, _date, _number, _status, _timestamp, listing_key
+from .valuation_catalog import valuation_fields, _catalog, _date, _number, _status, _timestamp, listing_key
 
 ROOT = Path(__file__).resolve().parents[2] / 'data'
 FORECASTS = Path(__file__).resolve().parents[1] / 'models'
@@ -32,6 +33,11 @@ _locks = {city: Lock() for city in BBOX}
 
 
 def _rows(path, fields, accepted=None):
+    if path.name == 'enriched_listings.csv':
+        selected = quality_projection.select(path.parent.name,path)
+        if selected != path:
+            fields = fields | {'_scope_result'}
+            path = selected
     if accepted is not None and not accepted:
         return
     with path.open(encoding='utf-8-sig', newline='') as file:
@@ -65,7 +71,7 @@ def _events(path):
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(item, dict):
+            if isinstance(item, dict) and not quality.failed_check(item):
                 yield item
 
 
@@ -163,7 +169,7 @@ def _observe(timeline, conflicts, stamp, price, status):
 
 FORECAST_FIELDS = {'source','offer_id','city','url','address','rooms','area_total','floor','floors_total', 'price',
                    'predicted_price','h3_res8','is_closed','first_seen_at','last_checked_at'}
-CATALOG_FIELDS = {'source','offer_id','url','address','first_seen_at','parsed_at','last_checked_at','publication_date',
+CATALOG_FIELDS = quality_projection.VALUATION_FIELDS | quality.FIELDS | {'source','offer_id','url','address','first_seen_at','parsed_at','last_checked_at','publication_date',
                   'price','is_closed','latitude','longitude','is_share'}
 
 
@@ -242,7 +248,12 @@ class RadarData:
             published, precision, publication_label = publication(details.get('publication_date'), captured, city)
             y, x = _location(details, city)
             parsed_link = listing_key(details.get('url') or row.get('url') or '')
+            reason = quality.review_reason(city, {**row, **details}, price, area)
+            if reason:
+                self.invalid_count += 1
+                continue
             self.items[key] = {
+                'review_reason': reason, 'valuation_fields': valuation_fields(details,area),
                 'offer_id': key[1], 'source': key[0], 'city': city,
                 'address': str(details.get('address') or row.get('address') or 'Адрес не указан')[:260],
                 'rooms': rooms, 'area_total': area, 'floor': _number(row.get('floor'), 1, 100, True),
@@ -283,6 +294,8 @@ def radar_offers(city: City, min_undervalued_pct: float = Query(15, ge=0, le=90)
     data = _data(city)
     items = sorted((item for item in data.items.values() if item['undervalued_pct'] >= min_undervalued_pct),
                    key=lambda row: (-row['undervalued_pct'], row['source'], row['offer_id']))
+    items = [dict(item, availability=quality.availability(item['snapshot_status'], item['last_recheck_at']))
+             for item in items]
     closed = sum(row['is_closed'] for row in items)
     unknown = sum(row['snapshot_status'] == 'unknown' for row in items)
     # Rows are already validated JSON primitives, without model/datetime objects.

@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+from ml_service.api import quality_projection as projection, offer_quality as quality
 import logging
 import math
 import os
@@ -45,7 +47,7 @@ from ml_service.api.schemas import (
 from ml_service.price_features import (
     LOG_PPM, RADII, contributions_rub, housing_grade, load_spatial_engine, location_features, price_rub,
 )
-from ml_service.price_history import LocalPrices, PriceIndex, read_offers
+from ml_service.price_history import LocalPrices, PriceIndex
 from parser.schema import compute_days_on_market, compute_price_change_pct, utc_now_iso
 from pipeline.feature_engineering.nlp_extractor import DOMAIN_PATTERNS
 from pipeline.feature_engineering.spatial_metrics import SpatialMetricsEngine
@@ -360,6 +362,22 @@ def _format_ch_dt(iso_str: Optional[str]) -> Optional[str]:
         return None
 
 
+def price_inputs(city, path):
+    """Reuse the signed-off city projection, or apply identical checks to raw data."""
+    selected = projection.select(city, path)
+    from ml_service.price_history import COLUMNS
+    fields = COLUMNS | (quality.FIELDS if selected == path else {"_scope_result"})
+    frame = pd.read_csv(selected, usecols=lambda c: c in fields, dtype={"offer_id": str}, low_memory=False)
+    if selected != path:
+        return frame.loc[frame["_scope_result"] == "ok"].drop(columns="_scope_result")
+    evidence = frame.reindex(columns=sorted(quality.FIELDS | {"latitude","longitude"})).fillna("")
+    return frame.loc[[not quality.static_reason(city,row) for row in evidence.to_dict("records")]]
+
+
+def version_hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
 class RealEstateInferenceEngine:
     """Мультигородской синглтон сервис инференса, TreeSHAP XAI, H3-слоёв и проверки актуальности."""
 
@@ -487,6 +505,12 @@ class RealEstateInferenceEngine:
         self.h3_analytics_cache.clear()
         self.h3_volatility_maps.clear()
         self._listings_df_cache.clear()
+        self.model_versions = {}
+        self.snapshot_versions = {}
+        root = Path(__file__).parent
+        self.preprocessing_version = version_hash([projection.digest(f) for f in (
+            Path(__file__), root/"schemas.py", root/"offer_quality.py", root/"quality_projection.py",
+            root.parent/"price_features.py", root.parent/"price_history.py")])
         self.price_indexes: Dict[str, PriceIndex] = {}
         self.live_offer_overrides = {c: {} for c in TARGET_CITIES}
         self.price_history_cache = {c: {} for c in TARGET_CITIES}
@@ -517,12 +541,14 @@ class RealEstateInferenceEngine:
                 features = self.city_metadata.get(city_key, {}).get("features", {}).get("all_features")
                 if features and features != model.feature_names_:
                     raise ValueError(f"{city_key}: model and feature metadata do not match")
+                self.model_versions[city_key,False] = projection.digest(model_path)
                 self.models[city_key] = model
                 quick_path = self.models_dir / f"catboost_quick_{city_key}.cbm"
                 if quick_path.exists() and self.city_metadata.get(city_key, {}).get("target") == LOG_PPM:
                     quick = cb.CatBoostRegressor().load_model(str(quick_path))
                     if not set(quick.feature_names_).issubset(model.feature_names_):
                         raise ValueError(f"{city_key}: quick model uses unavailable features")
+                    self.model_versions[city_key,True] = projection.digest(quick_path)
                     self.quick_models[city_key] = quick
                 self.explainers[city_key] = shap.TreeExplainer(model)
                 logger.info("[%s] Загружена модель %s", city_key, model_path.name)
@@ -559,8 +585,9 @@ class RealEstateInferenceEngine:
 
             # 6. Загрузка локальных журналов актуальности и истории цен
             offers = city_proc_dir / "enriched_listings.csv"
+            self.snapshot_versions[city_key] = projection.digest(offers) if offers.exists() else None
             if self.city_metadata.get(city_key, {}).get("target") == LOG_PPM and offers.exists():
-                self.price_indexes[city_key] = PriceIndex(city_key, read_offers(offers))
+                self.price_indexes[city_key] = PriceIndex(city_key, price_inputs(city_key, offers))
             self._load_local_lifecycle_logs(city_key)
 
         if not self.models:
@@ -590,6 +617,8 @@ class RealEstateInferenceEngine:
                             st = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
+                        if not isinstance(st, dict) or quality.failed_check(st):
+                            continue
                         if index is not None:
                             index.observe_record(st)
                         oid = str(st.get("offer_id") or "").strip()
@@ -611,6 +640,8 @@ class RealEstateInferenceEngine:
                         try:
                             pt = json.loads(raw)
                         except json.JSONDecodeError:
+                            continue
+                        if not isinstance(pt, dict) or quality.failed_check(pt):
                             continue
                         if index is not None:
                             index.observe_record(pt)
@@ -884,6 +915,14 @@ class RealEstateInferenceEngine:
             inp.latitude, inp.longitude, inp.area_total, inp.rooms, datetime.now(timezone.utc), floor,
         )
 
+    def _version(self, city, model, vector, local, area):
+        versions = dict(model_version=self.model_versions[city,model is self.quick_models.get(city)],
+                        preprocessing_version=self.preprocessing_version,
+                        snapshot_version=self.snapshot_versions.get(city))
+        versions["calculation_id"] = version_hash([city,versions,area,vector.iloc[0].to_dict(),
+            local.count,local.repriced,local.initial,local.latest,self.city_metadata[city].get("target")])
+        return versions
+
     def predict(self, inp: ApartmentFeatureInput) -> PredictionResponse:
         """Предиктивная оценка стоимости квартиры реальной моделью выбранного города (без ручного масштабирования)."""
         df_vec, df_vec_no_nlp, extras = self._prepare_features(inp)
@@ -907,6 +946,7 @@ class RealEstateInferenceEngine:
         upper = round(pred_price * (1.0 + rel_margin), 0)
 
         return PredictionResponse(
+            **self._version(city_key,model,df_vec,local,inp.area_total),
             input_mode="quick" if quick else "detailed",
             comparable_count=local.count,
             repriced_count=local.repriced,
@@ -998,6 +1038,7 @@ class RealEstateInferenceEngine:
         top_negative = [c for c in sorted_contrib if c.shap_value_rub < 0][:5]
 
         return ExplanationResponse(
+            **self._version(city_key,model,df_vec,local,inp.area_total),
             predicted_price=pred_price,
             base_value_rub=round(base_val, 0),
             shap_contributions=sorted_contrib,
@@ -1045,6 +1086,7 @@ class RealEstateInferenceEngine:
         city: str = "moscow",
         include_closed: bool = True,
         only_closed: bool = False,
+        eligible=None,
     ) -> AnomaliesResponse:
         """Возвращает недооцененные лоты строго для заданного города с полями жизненного цикла и историей цен."""
         city_key = _normalize_city(city)
@@ -1084,6 +1126,13 @@ class RealEstateInferenceEngine:
                         work_df.at[idx, fld] = ov[fld]
 
         matching = work_df[work_df["undervalued_pct"] >= min_undervalued_pct].copy()
+        if eligible is not None and not matching.empty:
+            from .offer_quality import review_reason
+            def permitted(row):
+                key = (_safe_str(row.get("source"),"yandex") or "yandex", str(row["offer_id"]))
+                item = eligible.get(key)
+                return item is not None and not review_reason(city_key, item, float(row["price"]), item["area_total"])
+            matching = matching.loc[[permitted(row) for row in matching.to_dict("records")]]
         if matching.empty:
             return AnomaliesResponse(
                 total_found=0,

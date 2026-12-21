@@ -1,0 +1,33 @@
+[Unit]
+Description=GeoEstate read-only operator browser login (HTTPS reverse proxy only)
+After=network.target
+[Service]
+Type=simple
+User=geoestate-operator
+Group=geoestate-operator
+WorkingDirectory=/opt/geoestate-operator
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/geoestate-admin.env
+LoadCredential=admin.json:/etc/geoestate-admin-credential.json
+ExecStart=/usr/bin/python3 -m operator_panel.admin --credential ${CREDENTIALS_DIRECTORY}/admin.json --origin ${GEOESTATE_ADMIN_ORIGIN}
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+InaccessiblePaths=-/opt/geoestate -/var/backups/geoestate -/run/docker.sock
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+MemoryMax=128M
+TasksMax=18
+[Install]
+WantedBy=multi-user.target

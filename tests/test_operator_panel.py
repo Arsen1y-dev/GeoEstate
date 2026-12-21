@@ -59,20 +59,23 @@ class ProjectionTests(unittest.TestCase):
         blocked = self.snapshot(before, latest, block)
         self.assertTrue(blocked["source"]["source_blocked"])
         self.assertIsNone(blocked["cities"][0]["pipeline"]["links"]["new"])
-        self.assertEqual([row["mode"] for row in blocked["cities"]], ["blocked"]*3+["unknown"])
+        self.assertEqual([row["mode"] for row in blocked["cities"]], ["blocked"]*4)
         self.inputs.access_marker.write_text((NOW-timedelta(seconds=30)).isoformat())
         self.assertFalse(self.snapshot(before,latest,block)["source"]["source_blocked"])
         self.assertTrue(cycle(4)["finished_at"] < cycle(2)["finished_at"])
 
     def test_engels_is_separate_from_browser_and_only_exports_aggregates(self):
-        row = dict(city="engels", status="awaiting_approved_feed", pending_before=0, policy=SECRET)
+        row = dict(city="engels", source="approved_file", network=False, status="awaiting_approved_feed", pending_before=0, policy=SECRET)
         result = self.snapshot(cycle(1, engels=row, blocked_sources=["yandex"]))
         feed = result["cities"][-1]
-        self.assertEqual((feed["id"], feed["mode"], feed["feed"]["pending_before"]),
-                         ("engels", "awaiting_approved_feed", 0))
+        self.assertEqual((feed["id"], feed["mode"], feed["approved_feed"]["status"], feed["approved_feed"]["pending_before"]),
+                         ("engels", "blocked", "awaiting_approved_feed", 0))
+        self.assertIsNone(feed["pipeline"]["details"]["accepted"])
+        self.assertIsNone(feed["pipeline"]["actuality"]["confirmed"])
         self.assertNotIn(SECRET, json.dumps(result))
         self.assertIsNone(result["source"]["last_cycle_at"])
-        self.assertEqual(self.snapshot(cycle(31, engels=row))["cities"][-1]["mode"], "stale")
+        self.assertTrue(self.snapshot(cycle(31, engels=row))["cities"][-1]["approved_feed"]["stale"])
+        self.assertFalse(feed["approved_feed"]["stale"])
 
     def test_bad_times_or_counters_do_not_suggest_success_or_fake_zero(self):
         future_start = {**cycle(10, collection=[{"city":"spb","source":"yandex","pending_before":0}]),

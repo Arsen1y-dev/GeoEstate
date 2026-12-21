@@ -131,3 +131,8 @@ h1 { font-size: clamp(1.75rem, 4vw, 2.7rem); line-height: 1.12; letter-spacing: 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.top-inner > form { margin-left:auto; }
+.top-inner > form button { min-height:44px; padding:0 .7rem; font:inherit; border:1px solid var(--line); background:var(--paper); color:var(--ink); border-radius:.6rem; cursor:pointer; }
+@media (max-width:500px) { .top-inner:has(> form) { flex-wrap:wrap; padding-block:.4rem; } .top-inner:has(> form) .brand span { display:none; } .top-inner:has(> form) .private { font-size:.65rem; } }
+.stat { border-bottom:1px solid var(--line); }

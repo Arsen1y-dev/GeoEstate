@@ -1,0 +1,8 @@
+[Unit]
+Description=Check GeoEstate short-lived certificate for renewal every six hours
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=15min
+Persistent=true
+[Install]
+WantedBy=timers.target

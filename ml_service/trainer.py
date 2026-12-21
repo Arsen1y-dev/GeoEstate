@@ -42,7 +42,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from ml_service.price_features import (
     CITY_OUTLIER_BOUNDS, LOG_PPM, housing_grade, load_spatial_engine, location_features, price_rub,
 )
-from parser.schema import describes_fractional_sale, describes_room_sale
+from ml_service.api.offer_quality import FIELDS, kind, locality_conflict, outside_scope
 from pipeline.feature_engineering.nlp_extractor import DOMAIN_PATTERNS
 
 logging.basicConfig(
@@ -183,7 +183,9 @@ def load_and_preprocess_dataset(csv_path: Path, city: str = "moscow") -> pd.Data
     НЕ исключаются из обучающей выборки (требование R3).
     """
     city_key = (city or "moscow").strip().lower()
-    bounds = CITY_OUTLIER_BOUNDS.get(city_key, CITY_OUTLIER_BOUNDS["moscow"])
+    if city_key not in TARGET_CITIES:
+        raise ValueError(f"Unsupported training city {city_key!r}: Engels research requires independently verified GAR coordinates and release_validation admission")
+    bounds = CITY_OUTLIER_BOUNDS[city_key]
 
     logger.info("Загрузка датасета (%s): %s", city_key, csv_path)
     df = pd.read_csv(csv_path, low_memory=False)
@@ -206,15 +208,13 @@ def load_and_preprocess_dataset(csv_path: Path, city: str = "moscow") -> pd.Data
     else:
         df["is_closed"] = 0
 
-    # Exclude fractions and rooms misclassified as whole apartments in older snapshots.
-    if "description" in df.columns:
-        descriptions = df["description"]
-        other_property = descriptions.map(describes_fractional_sale) | descriptions.map(describes_room_sale)
-        logger.info("[%s] Пропущено долей и комнат по описанию: %d", city_key, other_property.sum())
-        df = df.loc[~other_property].copy()
-    if "is_share" in df.columns:
-        df["is_share"] = _coerce_binary_series(df["is_share"])
-        df = df[df["is_share"] == 0].copy()
+    evidence = df.loc[:, sorted((FIELDS | {"latitude", "longitude"}).intersection(df.columns))].fillna("")
+    if len(evidence.columns):
+        excluded = [bool(kind(r)) or locality_conflict(city_key, r.get("address"))
+                    or outside_scope(city_key, r.get("latitude"), r.get("longitude"))
+                    for r in evidence.to_dict("records")]
+        logger.info("[%s] Excluded non-comparable offers: %d", city_key, sum(excluded))
+        df = df.loc[~np.asarray(excluded, dtype=bool)].copy()
 
     # Приведение числовых признаков
     num_to_coerce = set(
@@ -984,6 +984,10 @@ def update_combined_evaluation_metrics(
                 except Exception:
                     pass
 
+    # Never advertise a stale or unapproved Engels research artifact as a served model.
+    existing_cities = {k:v for k,v in existing_cities.items() if k in TARGET_CITIES}
+    if not existing_cities:
+        raise ValueError("No approved city metrics")
     primary_city = "moscow" if "moscow" in existing_cities else next(iter(existing_cities))
     primary_meta = dict(existing_cities[primary_city])
     primary_meta["cities"] = existing_cities
@@ -1008,6 +1012,8 @@ def run_training_pipeline(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     target_list = list(TARGET_CITIES) if city.strip().lower() == "all" else [city.strip().lower()]
+    if any(c not in TARGET_CITIES for c in target_list):
+        raise ValueError("Training unsupported city is blocked; use release_validation for independent Engels research")
     trained_metadata: Dict[str, Dict[str, Any]] = {}
 
     for c_key in target_list:

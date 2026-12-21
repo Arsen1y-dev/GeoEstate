@@ -22,7 +22,12 @@ for(const [city,n,first,second] of cases){
   const p=await context.newPage();p.setDefaultTimeout(timeout);const requests=[],fail=[];
   p.on('pageerror',e=>fail.push(e.message));p.on('request',req=>{const u=new URL(req.url());if(u.origin===origin&&u.pathname.startsWith('/api/'))requests.push([req.method(),u]);});
   await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
-  const state=p.locator('.market-status:visible');
+  const phone=width<768;
+  const state=p.locator(phone?'.map-sheet-label':'.market-status:visible');
+  const openSheet=async()=>{
+    const expand=p.getByRole('button',{name:'Развернуть панель карты',exact:true});
+    if(await expand.isVisible()) await expand.click();
+  };
   const mode=p.getByRole('group',{name:'Границы на карте'});
   const area=p.getByTestId('market-map-area').filter({visible:true});
   const comparison=p.getByTestId('market-map-compare').filter({visible:true});
@@ -38,17 +43,12 @@ for(const [city,n,first,second] of cases){
   }
   async function checkMobilePanel(drawer) {
     if(width>=768)return;
-    await p.locator('.market-nav[data-compact=true]:visible').waitFor();
-    await p.waitForFunction(()=> {
-      const a=document.querySelector('.market-nav')?.getBoundingClientRect();
-      const b=document.querySelector('.district-drawer')?.getBoundingClientRect();
-      return a && b && a.height<72 && b.top-a.bottom>100;
-    });
-    const nav=await p.locator('.market-nav:visible').boundingBox();
-    const sheet=await drawer.boundingBox();
-    assert.ok(nav.height<72 && sheet.y-nav.y-nav.height>100,'visible map strip');
+    await p.locator('.map-sheet[data-detent=middle]').waitFor();
+    const map=await p.getByTestId('market-map').boundingBox();
+    const sheet=await p.locator('.map-sheet').boundingBox();
+    assert.ok(sheet.y-map.y>map.height*.45,'visible map strip');
     assert.ok(sheet.y+sheet.height<=p.viewportSize().height+1,'sheet stays on screen');
-    for (const selector of ['.market-center','.leaflet-control-zoom-in','.leaflet-control-zoom-out']) {
+    for (const selector of ['.market-center[aria-label="Выбрать область в центре"]','.leaflet-control-zoom-in','.leaflet-control-zoom-out']) {
       const tappable=await p.locator(selector+':visible').evaluate(el=>{
         const {x,y,width,height}=el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(x+width/2,y+height/2));
@@ -69,8 +69,8 @@ for(const [city,n,first,second] of cases){
   total++;
   try{
    await p.goto(origin+'/?section=map&city='+city);
-   await state.getByText(/объявл.*областей/).waitFor();
-   assert.equal(await mode.getByRole('button',{name:'Сетка H3'}).getAttribute('aria-pressed'),'true');
+   await state.getByText(/объявл.*областей/).waitFor();await openSheet();
+   assert.equal(await mode.getByRole('button',{name:'По зонам'}).getAttribute('aria-pressed'),'true');
    await p.getByRole('combobox',{name:'Поиск адреса'}).waitFor();
    const r0=resp(7);await mode.getByRole('button',{name:'Районы',exact:true}).click();
    const data=await (await r0).json();
@@ -100,14 +100,14 @@ for(const [city,n,first,second] of cases){
    assert.equal(new URL(p.url()).searchParams.get('period'),'14');
    await checkPair();await p.reload();await checkPair();
    if(width<768){
-     await p.getByRole('button',{name:'Развернуть панель карты'}).click();
-     await districtSearch.waitFor();
+     await p.getByRole('button',{name:'Раскрыть панель карты полностью'}).click();
+     await p.locator('.map-sheet[data-detent=full]').waitFor();
      await p.keyboard.press('Escape');
-     await p.getByRole('button',{name:'Развернуть панель карты'}).waitFor();
      await checkPair();
    }
    const nav=p.getByRole('navigation',{name:'Основная навигация'});
-   await nav.getByRole('button',{name:'О сервисе'}).click();
+   await p.getByRole('button',{name:'Меню приложения',exact:true}).click();
+   await p.getByRole('dialog',{name:'Меню приложения'}).getByRole('button',{name:'О сервисе',exact:true}).click();
    await p.waitForURL(/section=about/);await p.reload();
    await nav.getByRole('button',{name:'Карта',exact:true}).click();
    await checkPair();
@@ -137,12 +137,12 @@ for(const [city,n,first,second] of cases){
    assert.ok(!decodeURIComponent(p.url()).includes('99999999999'));
    assert.ok((await p.evaluate(()=>document.documentElement.scrollWidth))<=width+1);
    await comparison.getByRole('button',{name:'Закрыть сравнение'}).click();
-   await mode.getByRole('button',{name:'Сетка H3'}).click();
+   await mode.getByRole('button',{name:'По зонам'}).click();
    await p.getByRole('combobox',{name:'Поиск адреса'}).waitFor();
    assert.equal(new URL(p.url()).searchParams.get('geography'),null);
    await p.goBack();await districtSearch.waitFor();
    assert.equal(new URL(p.url()).searchParams.get('geography'),'districts');
-   await p.reload();await districtSearch.waitFor();
+   await p.reload();await districtSearch.waitFor();await openSheet();
    assert.equal(await p.getByRole('combobox',{name:'Период сравнения районов'}).inputValue(),'14');
    await p.getByRole('button',{name:/Сравнить районы · 2/}).waitFor();
    assert.equal(await comparison.count(),0);

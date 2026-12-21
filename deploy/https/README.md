@@ -1,0 +1,7 @@
+# GeoEstate HTTPS / operator pilot
+
+The HTTP dashboard remains on its original origin while the admin has a separate HTTPS-only listener. Do not blanket redirect until browser-local backup export/import has been verified. No paid domain or VM resource is required while this static IP is valid.
+
+Certbot 5.12.1 was installed in `/opt/geoestate-certbot` with only python3.12-venv and its two wheel packages added to Ubuntu; no existing packages were upgraded. Use the same version or a maintained Certbot >=5.4. The publicly trusted IP certificate uses the required `shortlived` profile (160h). First use a separate staging configuration and webroot, then issue the real certificate with `certonly --webroot -w /var/www/geoestate --ip-address <IP> --preferred-profile shortlived`. Do not replace the public vhost. Use the separate secure vhost, real origin, and operator authentication instructions in `../OPERATOR.md`. Credentials and TLS private keys must remain outside Git. Set up a six-hour renewal timer, reload only after `nginx -t`, and check the served certificate with `openssl s_client` and `openssl x509 -checkend 172800`. Keep the older SSH launcher as recovery.
+
+Acceptance 2026-12-21: staging and production issuance succeeded; external TLS verification 0; anonymous API 401, cross-origin POST 403, authenticated 200 with live data, logout 303 then 401; original HTTP /health 200; staging renewal with deploy hook succeeded. Physical iPhone Safari not tested. No HTTP redirect. Backup migration before public HTTPS is a separate step.

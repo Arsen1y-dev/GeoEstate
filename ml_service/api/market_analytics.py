@@ -19,6 +19,8 @@ import h3
 from fastapi import APIRouter, HTTPException, Query
 
 from . import analytics_snapshot
+from .market_monitoring import monitoring, summarize
+from . import offer_quality as quality
 from .market_map import BBOX, _signature
 from .radar_readonly import _events, _identity, _market_day, _rows
 from .market_city import (City, ENGELS, HISTORICAL_ONLY, LEGACY_CITIES, LOCALITY_FIELDS, boundary_signature,
@@ -32,7 +34,7 @@ _cache = {}
 _locks = {city: Lock() for city in BBOX}
 MAX_APPEND_BYTES = 1024 * 1024
 BUCKETS = (0, 3e6, 6e6, 10e6, 20e6, 40e6, math.inf)
-FIELDS = {'source','offer_id','area_total','is_share','latitude','longitude','first_seen_at','parsed_at',
+FIELDS = quality.FIELDS | {'source','offer_id','area_total','is_share','latitude','longitude','first_seen_at','parsed_at',
           'last_checked_at','closed_at','is_closed','price'}
 
 
@@ -144,6 +146,8 @@ class MarketAnalytics:
             area = _number(row.get('area_total'), 10, 500)
             if not key or area is None or str(row.get('is_share') or '').strip().lower() in {'true','yes','1','1.0','да'}:
                 continue
+            if not strict and quality.review_reason(city, row, _number(row.get('price'), 1, 1e11), area):
+                continue
             if strict:
                 if is_historical(row):
                     self.archive.add(key, row, area, _canonical(row.get("parsed_at")))
@@ -187,7 +191,7 @@ class MarketAnalytics:
 
     def _observe_log(self, row, copied=None):
         key = _identity(row)
-        if key not in self.offers or not matching_event(row, self.city):
+        if quality.failed_check(row) or key not in self.offers or not matching_event(row, self.city):
             return
         stamp = _canonical(row.get('last_checked_at') or row.get('checked_at'))
         state = _status(row.get('is_closed'))
@@ -224,7 +228,8 @@ class MarketAnalytics:
                     self.last_day = last
 
     def aggregate(self, start: date, end: date):
-        key = start, end
+        today = _market_day(datetime.now(timezone.utc).isoformat(), self.city)
+        key = start, end, today
         cached = self.cached.get(key)
         if cached is not None:
             return cached
@@ -235,6 +240,8 @@ class MarketAnalytics:
         zones = defaultdict(list)
         seen_offer_count = valid_price_count = paired = 0
         drops = []
+        complete_changes = []
+        paired_by_day = defaultdict(list)
         latest_offers = []
         for row in self.offers.values():
             state = 'unknown'
@@ -265,6 +272,15 @@ class MarketAnalytics:
             valid_price_count += len(prices)
             for day, value in prices.items():
                 samples[day].append(value / row.area)
+            # Match the same listing, not two composition medians. Current-day observations
+            # remain visible but are excluded from the completed-day matched headline.
+            full_prices = {day: price for day, price in prices.items() if day < today}
+            for day, value in full_prices.items():
+                previous_price = full_prices.get(day - timedelta(days=1))
+                if previous_price:
+                    paired_by_day[day].append(100 * (value / previous_price - 1))
+            if len(full_prices) >= 2:
+                complete_changes.append(100 * (full_prices[max(full_prices)] / full_prices[min(full_prices)] - 1))
             if len(prices) >= 2:
                 initial, latest = prices[min(prices)], prices[max(prices)]
                 paired += 1
@@ -286,14 +302,19 @@ class MarketAnalytics:
             values = samples.get(day, ())
             covered = day in seen_days
             daily.append({'day': day, 'covered': covered, 'count': len(values), 'median_ppm2': median(values) if len(values) >= 3 else None,
-                          'appeared': appeared_on.get(day, 0) if covered else None, 'withdrawn': withdrawn_on.get(day, 0) if covered else None})
+                          'appeared': appeared_on.get(day, 0) if covered else None, 'withdrawn': withdrawn_on.get(day, 0) if covered else None,
+                          'partial_day': day >= today, 'paired_previous_day_count': None if day >= today or day == start else len(paired_by_day[day]),
+                          'paired_previous_day_median_pct': median(paired_by_day[day]) if len(paired_by_day[day]) >= 3 else None})
         stats = {'city': self.city, 'available': True, 'first_day': self.first_day, 'last_day': self.last_day,
                  'observed_days': len(seen_days), 'unique_offers': seen_offer_count, 'price_observations': valid_price_count,
                  'median_ppm2': median(latest_offers) if len(latest_offers) >= 3 else None, 'latest_offer_count': len(latest_offers),
                  'appeared': sum(appeared_on.values()) if seen_days else None, 'withdrawn': sum(withdrawn_on.values()) if seen_days else None,
                  'paired_count': paired, 'decreased_count': len(drops),
                  'decrease_pct': 100 * len(drops) / paired if paired else None,
-                 'median_decrease_pct': median(drops) if drops else None, 'series': daily}
+                 'median_decrease_pct': median(drops) if drops else None, 'series': daily,
+                 'complete_paired_count': len(complete_changes),
+                 'complete_paired_median_pct': median(complete_changes) if len(complete_changes) >= 3 else None,
+                 'last_complete_price_day': max((d['day'] for d in daily if not d['partial_day'] and d['median_ppm2'] is not None), default=None)}
         regions = []
         for cell, values in sorted(zones.items(), key=lambda entry: (-len(entry[1]), entry[0]))[:12]:
             latitude, longitude = h3.cell_to_latlng(cell)
@@ -501,7 +522,12 @@ def market_analytics(city: City, period: int = Query(30, ge=7, le=90),
             raise HTTPException(503, 'Архив наблюдений Энгельса недоступен.')
         if observation_scope == 'live' and not index.last_day:
             raise HTTPException(503, 'Подтверждённых наблюдений Энгельса пока нет.')
-    end = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
+    observed, journal_latest, journal_truncated = monitoring(ROOT / 'monitoring' / 'runs.jsonl')
+    # Extend the displayed calendar to the most recent completed monitoring cycle
+    # even when the admitted price index is stale; missing price days remain gaps.
+    last_price_day = max((index.last_day for index in indexes.values() if index and index.last_day), default=None)
+    last_monitoring_day = max((day for key in indexes for day in observed.get(key, {})), default=None)
+    end = max((day for day in (last_price_day, last_monitoring_day) if day is not None), default=None)
     start = end - timedelta(days=period-1) if end else None
     cities, details = [], None
     for key, index in indexes.items():
@@ -515,7 +541,21 @@ def market_analytics(city: City, period: int = Query(30, ge=7, le=90),
                            'observed_days': 0, 'unique_offers': 0, 'price_observations': 0, 'median_ppm2': None,
                            'latest_offer_count': 0, 'appeared': None, 'withdrawn': None, 'paired_count': 0,
                            'decreased_count': 0, 'decrease_pct': None, 'median_decrease_pct': None, 'series': []})
-    payload = {'start': start, 'end': end, 'period': period, 'cities': cities, 'selected': details}
+    public_cities = []
+    for stats in cities:
+        item = dict(stats)
+        days = observed.get(item['city'], {})
+        item['monitoring'] = summarize(days, start, end) if start and end else None
+        item['monitoring_latest_at'] = journal_latest
+        source = ROOT / 'processed' / item['city'] / 'enriched_listings.csv'
+        try:
+            item['catalog_file_updated_at'] = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc).isoformat()
+        except OSError:
+            item['catalog_file_updated_at'] = None
+        item['monitoring_truncated'] = journal_truncated
+        item['series'] = [{**day, 'monitoring': days.get(day['day'])} for day in stats['series']]
+        public_cities.append(item)
+    payload = {'start': start, 'end': end, 'period': period, 'cities': public_cities, 'selected': details}
     if city == ENGELS and observation_scope == 'live':
         payload['observation_scope'] = 'live'
     return payload

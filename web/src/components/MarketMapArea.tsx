@@ -1,3 +1,4 @@
+import { availabilityLabel } from '../utils/availability';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Calculator, Heart, LocateFixed, X } from 'lucide-react';
 import { fetchMarketArea } from '../api';
@@ -107,7 +108,7 @@ export function MarketMapArea({ selection, feature, query, pins, onCompare, onCl
           </div>
         </div>
         <p><strong>{formatRub(row.price)}</strong> <span>· {row.rooms == null ? 'Комнаты не указаны' : row.rooms === 0 ? 'Студия' : `${row.rooms} комн.`} · {formatDecimal(row.area_total)} м²</span></p>
-        <p className="market-muted">{MARKETPLACES[row.source] ?? 'Выгрузка'} · {marketDate(row.observed_at)} · {row.status === 'withdrawn' ? 'Снято' : row.status === 'observed' ? 'Не числилось снятым' : 'Статус неизвестен'}</p>
+        <p className="market-muted">{MARKETPLACES[row.source] ?? 'Выгрузка'} · {marketDate(row.observed_at)} · {availabilityLabel(row)}</p>
       </li>;})}</ol>}
       {items.length > 0 && items.length < total && <button type="button" disabled={loading || error} className="control-button" onClick={() => setOffset(items.length)}>Показать ещё объявления</button>}
     </section>

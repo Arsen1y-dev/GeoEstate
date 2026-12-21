@@ -8,11 +8,11 @@ let writeBlocked = false;
 
 const knownStrings = ['housing_class', 'renovation', 'building_type', 'bathroom_type', 'windows', 'description'] as const;
 const knownNumbers = ['area_living', 'area_kitchen', 'floor', 'floors_total', 'building_year', 'ceiling_height'] as const;
-const knownBooleans = ['is_newbuilding', 'has_furniture', 'has_appliances', 'has_passenger_elevator',
+const knownBooleans = ['is_newbuilding', 'is_apartments', 'has_furniture', 'has_appliances', 'has_passenger_elevator',
   'has_freight_elevator', 'parking_underground', 'deal_direct'] as const;
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-function draftFrom(value: unknown, city: string): ValuationDraft | undefined {
+export function draftFrom(value: unknown, city: string): ValuationDraft | undefined {
   if (!value || typeof value !== 'object') return;
   const row = value as ValuationDraft;
   const original = row.input;

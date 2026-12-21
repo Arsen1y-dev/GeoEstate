@@ -1,3 +1,4 @@
+import { availabilityLabel } from '../utils/availability';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Calculator, Heart, MapPin, X } from 'lucide-react';
 import { fetchRadarHistory } from '../api';
@@ -98,10 +99,7 @@ export function RadarOfferDetail({ item, city, saved, onClose, onToggleSaved, on
   const points = mapCoordinates(item, city);
   const actualCity = item.city || city;
   // Only an observed price has a guaranteed date on which the item wasn't marked withdrawn.
-  const observed = radarTimestampLabel(item.price_observed_at, actualCity);
-  const status = item.is_closed || item.snapshot_status === 'withdrawn' ? 'Отмечено снятым в выгрузке'
-    : item.snapshot_status !== 'observed' ? 'Статус неизвестен'
-    : observed ? `На ${observed} не отмечено снятым` : 'В выгрузке не отмечено снятым';
+  const status=availabilityLabel(item);
   const saveLabel = saved ? 'Убрать из избранного' : 'Добавить в избранное';
   return <dialog ref={sheet} className="listing-sheet offer-sheet" aria-label="Сведения об объявлении" onCancel={event => {event.preventDefault();onClose();}}
     onClick={event => { if (event.target === event.currentTarget) { const frame = event.currentTarget.getBoundingClientRect();

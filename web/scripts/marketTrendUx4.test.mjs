@@ -23,3 +23,16 @@ test('visible interval trims only empty edges; full requested calendar remains a
   assert.equal(trendDay(trendCalendar('2026-11-10','2026-12-09',known,true).start),'2026-11-10');
   assert.equal(trendCalendar('2026-11-10','2026-12-09',[],false),undefined);
 });
+
+test('daily medians exclude uncovered, out-of-window and below-threshold prices', async () => {
+  const { observedMedians, observedPriceChange } = await import('../src/utils/marketTrend.ts');
+  const data = [
+    row('2026-11-18',500,14), row('2026-11-19',460,4), row('2026-11-20',100,12),
+    { ...row('2026-11-21',900,20),covered:false }, row('2026-11-22',0,12), row('2026-11-23',125,10),
+  ];
+  const eligible = observedMedians(data,10,'2026-11-19','2026-11-23');
+  assert.deepEqual(eligible.map(point=>point.day),['2026-11-20','2026-11-23']);
+  assert.equal(observedPriceChange(eligible).percent,25);
+  assert.equal(observedPriceChange(eligible.slice(0,1)),undefined);
+  assert.deepEqual(trendSegments(data,10).map(part=>part.length),[1,1,1]);
+});

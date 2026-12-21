@@ -18,7 +18,7 @@ MAX_BYTES = 128 * 1024 * 1024
 SCHEMA = b"GeoEstate/districts/v1"
 ALGORITHM = tuple(Path(__file__).with_name(name + '.py') for name in (
     'market_districts', 'district_snapshot', 'market_analytics', 'market_map',
-    'radar_readonly', 'valuation_catalog',
+    'radar_readonly', 'valuation_catalog', 'offer_quality',
 ))
 
 
