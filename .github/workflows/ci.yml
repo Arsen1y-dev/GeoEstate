@@ -70,7 +70,7 @@ jobs:
         run: >-
           python -m unittest -v
           tests.test_offer_quality tests.test_valuation_fields tests.test_stage3_analytics tests.test_analytics_response_cache
-          tests.test_ops_stage4 tests.test_release_validation tests.test_prospective_cohort_extract tests.test_versioned_radar tests.test_qwen_shadow_worker
+          tests.test_ops_stage4 tests.test_release_validation tests.test_prospective_cohort_extract tests.test_versioned_radar tests.test_qwen_shadow_worker tests.test_start_gated
       - name: Static release and rollback fixtures
         run: python -m unittest discover -s deploy/release -p test_publish_frontend.py -v
       - name: Versioned radar batch fixtures

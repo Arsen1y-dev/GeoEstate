@@ -7,7 +7,7 @@ server {
     ssl_session_tickets off;
     add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options nosniff always;
-    add_header Referrer-Policy no-referrer always;
+    add_header Referrer-Policy same-origin always;
     include /etc/nginx/geoestate-admin.inc;
     location / { return 404; }
 }

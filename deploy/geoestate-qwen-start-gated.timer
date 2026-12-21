@@ -1,0 +1,13 @@
+[Unit]
+Description=Retry private Qwen start after boot and while idle
+
+[Timer]
+OnBootSec=5min
+OnActiveSec=1min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=45sec
+AccuracySec=15sec
+Unit=geoestate-qwen-start-gated.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=Start Qwen only when GeoEstate VPS is quiet
+After=docker.service
+ConditionPathExists=/opt/geoestate-qwen-local/start_gated.py
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -B /opt/geoestate-qwen-local/start_gated.py
+TimeoutStartSec=45
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
