@@ -42,3 +42,5 @@ node web/scripts/favorite-review-validation.cjs
 node web/scripts/engels-market-validation.cjs
 
 node web/scripts/versioned-radar-validation.cjs "$PWD/web/dist"
+
+node web/scripts/backup-transfer-validation.cjs "$PWD/web/dist"

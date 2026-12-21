@@ -14,6 +14,8 @@ from pathlib import Path
 
 CITY_IDS = ("moscow", "spb", "saratov", "engels")
 CYCLE_LATE = timedelta(minutes=30)
+# Airflow runs its bounded 24-hour quality audit daily; not a current queue reading.
+AIRFLOW_SNAPSHOT_LATE = timedelta(hours=2)
 BLOCK_WINDOW = timedelta(hours=24)
 JOURNAL_BYTES = 1024 * 1024
 JOURNAL_LINES = 512
@@ -320,7 +322,7 @@ def _ops_facts(path, now):
     data = _json(_bounded(path, MARKER_BYTES)[0])
     at = timestamp(data.get("observed_at"))
     if at is None or at > now:
-        return {"observed_at": None, "stale": True, "services": {}, "airflow": {}, "tls": {}}
+        return {"observed_at": None, "stale": True, "services": {}, "airflow": {"status": "unknown", "stale": True}, "tls": {}}
     services = {}
     for key in ("monitoring", "api", "clickhouse", "airflow", "qwen"):
         row = data.get("services", {}).get(key) if isinstance(data.get("services"), dict) else None
@@ -331,16 +333,19 @@ def _ops_facts(path, now):
     a = data.get("airflow") if isinstance(data.get("airflow"), dict) else {}
     checked = timestamp(a.get("quality_checked_at"))
     generated = timestamp(a.get("generated_at"))
-    fresh = checked is not None and generated is not None and checked <= generated <= now
+    valid = checked is not None and generated is not None and checked <= generated <= now
+    stale = not valid or now - checked > AIRFLOW_SNAPSHOT_LATE
     cities = {}
     for key in CITY_IDS:
         row = a.get("cities", {}).get(key) if isinstance(a.get("cities"), dict) else None
-        if not fresh or not isinstance(row, dict): continue
+        if not valid or not isinstance(row, dict): continue
         quality = row.get("quality")
         cities[key] = {"quality": quality if quality in ("ok", "unhealthy", "error") else "unknown",
                        **fields(row,"accepted_cards","confirmed_rechecks","unknown_rechecks")}
-    airflow = {"generated_at": iso(generated) if fresh else None, "quality_checked_at": iso(checked) if fresh else None,
-               "status": a.get("status") if fresh and a.get("status") in ("ok", "degraded", "unknown") else "unknown",
+    airflow = {"generated_at": iso(generated) if valid else None, "quality_checked_at": iso(checked) if valid else None,
+               "stale": stale,
+               "window_hours": count(a.get("window_hours")) if valid else None,
+               "status": a.get("status") if valid and a.get("status") in ("ok", "degraded", "unknown") else "unknown",
                "cities": cities}
     t = data.get("tls") if isinstance(data.get("tls"), dict) else {}
     expiry = timestamp(t.get("expires_at"))

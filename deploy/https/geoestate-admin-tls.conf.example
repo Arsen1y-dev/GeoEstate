@@ -5,9 +5,33 @@ server {
     ssl_certificate_key /etc/letsencrypt-geoestate/live/95.170.96.134/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_tickets off;
-    add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy same-origin always;
     include /etc/nginx/geoestate-admin.inc;
-    location / { return 404; }
+    # Duplicate the exact public allowlist (CI asserts parity with HTTP).
+    # The admin backend applies its own no-store and CSP headers.
+    root /var/www/geoestate;
+    index index.html;
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+    location /assets/ {
+        try_files $uri =404;
+        expires 7d;
+    }
+    location = /health {
+        proxy_pass http://127.0.0.1:8000;
+    }
+    location ~ ^/api/v1/(predict|explain|model-info|h3-layers|anomalies|price-history/[A-Za-z0-9._-]+)$ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_read_timeout 35s;
+        client_max_body_size 32k;
+    }
+    # Public dashboard reads only; operational endpoints remain private.
+    location ~ ^/api/v1/(valuation-catalog/(building|listing|nearby|engels-observations)|market-map/(layers|areas/[A-Za-z0-9._-]+|district-boundaries|districts)|offer-radar(/observations|/(avito|cian|yandex)/[A-Za-z0-9._-]+)?|market-analytics|research-evidence)$ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8000;
+        proxy_read_timeout 35s;
+    }
+    location /api/ { return 404; }
 }
