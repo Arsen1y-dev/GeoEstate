@@ -12,6 +12,13 @@ from pathlib import Path, PurePosixPath
 
 PRESERVE = {'engels-atlas.json', 'engels-market-archive.json'}
 
+def checked_locations(dist, release, root=None):
+    if (dist/'locations').exists() or root is not None and (root/'locations').exists():
+        from verify_locations import verify
+        return verify(release/'district_boundaries', dist/'locations')
+    return None
+
+
 def sha(path):
     with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
 
@@ -55,6 +62,7 @@ def restore(root, release, state, *, require_new):
 
 def publish(root, dist, release, expected):
     if sha(root/'index.html')!=expected:raise ValueError('current index differs from expected revision')
+    checked_locations(dist,release,root)
     files=json.loads((release/'SHA256SUMS.json').read_text())
     if files!=prepare(dist):raise ValueError('release manifest mismatch')
     state={'old_index':expected,'new_index':files['index.html'],'files':{},'preserved':{}}
@@ -83,6 +91,7 @@ def publish(root, dist, release, expected):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('operation',choices=('manifest','publish','rollback'));p.add_argument('--root',type=Path,default=Path('/var/www/geoestate'));p.add_argument('--dist',type=Path);p.add_argument('--release',type=Path,required=True);p.add_argument('--expected-index');a=p.parse_args()
     if a.operation=='manifest':
+        checked_locations(a.dist,a.release)
         (a.release/'SHA256SUMS.json').write_text(json.dumps(prepare(a.dist),sort_keys=True));return
     if a.operation=='publish':
         s=publish(a.root,a.dist,a.release,a.expected_index);print(json.dumps({'new_index':s['new_index'],'files':len(s['files']),'preserved':s['preserved']}));return
