@@ -19,6 +19,34 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Engels requires separate independently reviewed house/coordinate evidence;
+# do not enable it through a generic district-polygon configuration.
+CITY_SCOPES={
+    'moscow': (132,7,{'москва'},{'московская область','дубна','химки','балашиха','реутов','мытищи','одинцово','красногорск','люберцы','долгопрудный','королев'}),
+    'spb': (18,7,{'санкт-петербург','санкт петербург','спб'},{'мурино','кудрово','выборг','гатчина','пушкинский район ленинградской области'}),
+    'saratov': (6,9,{'саратов'},{'энгельс','балаково','балашов','вольск','маркс','тепличный','приволжский','гатчина'}),
+}
+OTHER_CITIES=set().union(*(scope[2] for scope in CITY_SCOPES.values()),{'энгельс'})
+
+
+def city_scope(city):
+    if city not in CITY_SCOPES:raise ValueError('unsupported prospective district city')
+    return CITY_SCOPES[city]
+
+
+def batch_ref(run,city):
+    city_scope(city)
+    if not isinstance(run,str) or not RUN.fullmatch(run):raise ValueError('invalid run')
+    return f'raw/batches/yandex_{run}/{city}/details.jsonl'
+
+
+def verify_batch_ref(relative,city):
+    city_scope(city)
+    if not isinstance(relative,str) or not re.fullmatch(r'raw/batches/yandex_\d{8}T\d{6}Z/'+city+r'/details\.jsonl',relative):
+        raise ValueError('invalid immutable city batch path')
+    return relative
+
+
 FEATURES=('area_total','area_living','area_kitchen','rooms','floor','floors_total','ceiling_height',
           'building_year','latitude','longitude','distance_to_center_km','metro_time_min','is_newbuilding',
           'is_studio','is_free_layout','is_apartments','is_penthouse','has_elevator','has_mortgage',
@@ -178,26 +206,31 @@ def property_kind(row):
 def ring_bands(ring):
     bands=defaultdict(list)
     for (x,y),(X,Y) in zip(ring,ring[1:]):
-        if y==Y:continue
         lo,hi=sorted((math.floor(y*500),math.floor(Y*500)))
         for b in range(lo,hi+1):bands[b].append((x,y,X,Y))
     return bands
 
 
-def contains(bands,x,y):
+def ring_relation(bands,x,y):
     inside=False
     for px,py,nx,ny in bands.get(math.floor(y*500),()):
+        if min(px,nx)<=x<=max(px,nx) and min(py,ny)<=y<=max(py,ny):
+            dx,dy=nx-px,ny-py
+            if abs((x-px)*dy-(y-py)*dx)<=1e-12*(abs(dx)+abs(dy)):
+                return -1
         if (ny>y)!=(py>y) and x<(px-nx)*(y-ny)/(py-ny)+nx:inside=not inside
-    return inside
+    return int(inside)
 
 
 class Geometry:
-    def __init__(self,path,sha,expected_districts=18):
+    def __init__(self,path,sha,expected_districts=None,*,city='spb'):
+        self.city=city;count,_,_,_=city_scope(city)
+        if expected_districts is not None and expected_districts!=count:raise ValueError('city district count mismatch')
         raw=Path(path).read_bytes()
         if digest(raw)!=sha:raise ValueError('geometry SHA-256 differs from frozen coverage')
         obj=json.loads(raw);features=obj.get('features',[])
-        if obj.get('city')!='spb' or obj.get('type')!='FeatureCollection' or len(features)!=expected_districts:
-            raise ValueError('incomplete verified SPb district geometry')
+        if obj.get('city')!=city or obj.get('type')!='FeatureCollection' or len(features)!=count:
+            raise ValueError('incomplete verified city district geometry')
         self.sha=sha;self.polygons=[];ids=set()
         for f in features:
             key=f.get('id');shape=f['geometry'];coords=shape['coordinates']
@@ -212,13 +245,19 @@ class Geometry:
     def locate(self,x,y):
         found=set()
         for key,(a,b,c,d),p in self.polygons:
-            if a<=x<=c and b<=y<=d and contains(p[0],x,y) and not any(contains(r,x,y) for r in p[1:]):found.add(key)
+            if not (a<=x<=c and b<=y<=d):continue
+            shell=ring_relation(p[0],x,y)
+            if shell<0:return None
+            if not shell:continue
+            holes=[ring_relation(r,x,y) for r in p[1:]]
+            if -1 in holes:return None
+            if 1 not in holes:found.add(key)
         return next(iter(found)) if len(found)==1 else None
 
 
-def safe_file(root,relative):
+def safe_file(root,relative,city='spb'):
     # No symlink, traversal, mutable named alias, or alternate city path.
-    if not re.fullmatch(r'raw/batches/yandex_\d{8}T\d{6}Z/spb/details\.jsonl',relative):raise ValueError('invalid SPb immutable batch path')
+    verify_batch_ref(relative,city)
     p=Path(root)/relative
     for parent in (p,p.parent,p.parent.parent,p.parent.parent.parent):
         if parent.is_symlink():raise ValueError('symlink prohibited')
@@ -233,7 +272,8 @@ def read_stable(path):
     return raw
 
 
-def completed_runs(root,start,end,as_of):
+def completed_runs(root,start,end,as_of,city='spb'):
+    city_scope(city)
     log=Path(root)/'monitoring/runs.jsonl';seen=set(); result=[]
     with log.open('rb') as f:
         for raw in f:
@@ -247,8 +287,8 @@ def completed_runs(root,start,end,as_of):
             if r.get('batch')!=f'data/raw/batches/yandex_{run}':raise ValueError('run/batch path mismatch')
             entries=r.get('collection')
             if not isinstance(entries,list):raise ValueError('invalid city collection stage')
-            stages=[x for x in entries if isinstance(x,dict) and x.get('city')=='spb']
-            if len(stages)!=1:raise ValueError('missing or duplicated SPb stage in completed run')
+            stages=[x for x in entries if isinstance(x,dict) and x.get('city')==city]
+            if len(stages)!=1:raise ValueError('missing or duplicated selected-city stage in completed run')
             stage=stages[0]; n=stage.get('success',0)
             if not isinstance(n,int) or isinstance(n,bool) or n<0:raise ValueError('invalid accepted card count')
             if n==0:continue
@@ -264,7 +304,7 @@ def extract_row(row,geo,start,end,as_of,a,b,source,cell_fn):
     captured=instant(row.get('parsed_at'));first=instant(row.get('first_seen_at'));checked=instant(row.get('last_checked_at'))
     if not captured or not (start<=captured<end and captured<=as_of):return None,'outside_capture_window'
     if not (a<=captured<=b and first==captured and checked and a<=checked<=captured):return None,'unverified_provenance'
-    if row.get('city')!='spb' or row.get('source')!=source:return None,'not_in_city'
+    if row.get('city')!=geo.city or row.get('source')!=source:return None,'not_in_city'
     oid=row.get('offer_id')
     if not isinstance(oid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',oid):return None,'invalid_identity'
     if row.get('observation_scope') is not None or row.get('is_closed') is not False:return None,'unverified_provenance'
@@ -273,32 +313,34 @@ def extract_row(row,geo,start,end,as_of,a,b,source,cell_fn):
     district=geo.locate(lon,lat)
     if not district:return None,'not_in_city'
     addr=row.get('address'); parts=locality_parts(addr)
-    if not isinstance(addr,str) or not re.search(r'\d',addr) or not parts&{'санкт-петербург','санкт петербург','спб'} or parts&{'москва','саратов','энгельс','мурино','кудрово','выборг','гатчина','пушкинский район ленинградской области'}:
+    _,resolution,aliases,conflicts=city_scope(geo.city)
+    if not isinstance(addr,str) or not re.search(r'\d',addr) or not parts&aliases or parts&(conflicts|(OTHER_CITIES-aliases)):
         return None,'unverified_locality'
     area,rooms=numbers(row.get('area_total')),numbers(row.get('rooms'))
     if area is None or area<=0 or rooms is None or rooms<0 or int(rooms)!=rooms:return None,'invalid_features'
     entry,feature_sha,unknown=feature_projection(row)
     fps=property_fps(entry,addr)
-    cell=cell_fn(lat,lon,7)
+    cell=cell_fn(lat,lon,resolution)
     reason=property_kind(row)
     # No target, price-based score or current status is read to choose examples.
-    return {'city':'spb','source':source,'offer_id':oid,'captured_at':captured.isoformat(),
+    return {'city':geo.city,'source':source,'offer_id':oid,'captured_at':captured.isoformat(),
             'property_fingerprint':fps[0],'property_fingerprints':[fps[1]],'feature_sha256':feature_sha,
             'scope_geometry_sha256':geo.sha,'h3_block':cell,'district_id':district,
             'native_provenance':True,'pre_exclusion':reason,'unknown_category_fields':unknown,
             'features':entry},None
 
 
-def snapshot(root,geom,geometry_sha,start,end,as_of,cell_fn,emit):
-    geo=Geometry(geom,geometry_sha)
+def snapshot(root,geom,geometry_sha,start,end,as_of,cell_fn,emit,*,city='spb'):
+    _,resolution,_,_=city_scope(city)
+    geo=Geometry(geom,geometry_sha,city=city)
     if not start<end or not start<=as_of:raise ValueError('invalid snapshot time')
-    emit({'kind':'header','status':'label_free_snapshot','city':'spb','start':start.isoformat(),'end_exclusive':end.isoformat(),
-          'as_of':as_of.isoformat(),'scope_geometry_sha256':geometry_sha,'h3_resolution':7})
+    emit({'kind':'header','status':'label_free_snapshot','city':city,'start':start.isoformat(),'end_exclusive':end.isoformat(),
+          'as_of':as_of.isoformat(),'scope_geometry_sha256':geometry_sha,'h3_resolution':resolution})
     counts=Counter()
-    for run,a,b,n,journal_sha,qualified in completed_runs(root,start,end,as_of):
+    for run,a,b,n,journal_sha,qualified in completed_runs(root,start,end,as_of,city):
         if not qualified:
             counts['unqualified_positive_run_records']+=n;continue
-        relative=f'raw/batches/yandex_{run}/spb/details.jsonl';path=safe_file(root,relative);raw=read_stable(path)
+        relative=batch_ref(run,city);path=safe_file(root,relative,city);raw=read_stable(path)
         file_sha=digest(raw);lines=raw.splitlines();counted=0;rows=[]
         for index,line in enumerate(lines,1):
             if not line.strip():continue
@@ -320,8 +362,9 @@ def extract_labels(root,plan,now,emit):
     # The local coordinator must first verify fixed manifest, both predictions,
     # sufficient independent coverage, exact selected receipt identities and
     # freeze artifacts. This mode is never called for daily checks.
+    city=plan.get('city');city_scope(city)
     end=instant(plan.get('end_exclusive'));start=instant(plan.get('start'))
-    if not start or not end or not start<end<=now or plan.get('city')!='spb' or plan.get('qualified') is not True or plan.get('purpose')!='private_research' or plan.get('release_qualified') is not False:
+    if not start or not end or not start<end<=now or plan.get('qualified') is not True or plan.get('purpose')!='private_research' or plan.get('release_qualified') is not False:
         raise ValueError('qualified closed prospective window required')
     if not all(SHA.fullmatch(str(plan.get(k) or '')) for k in ('manifest_sha256','cohort_sha256','predictions_sha256','receipt_sha256')):
         raise ValueError('local preflight receipt hashes missing')
@@ -329,39 +372,42 @@ def extract_labels(root,plan,now,emit):
     if len(records)<2500 or len({(r.get('source'),r.get('offer_id')) for r in records})!=len(records):raise ValueError('minimum unique label-plan identities not met')
     grouped=defaultdict(list)
     for r in records:
-        if r.get('source')!='yandex' or not SHA.fullmatch(str(r.get('batch_sha256') or '')) or not SHA.fullmatch(str(r.get('row_sha256') or '')) or not isinstance(r.get('line'),int) or r['line']<1:
+        if r.get('city',city)!=city or r.get('source')!='yandex' or not SHA.fullmatch(str(r.get('batch_sha256') or '')) or not SHA.fullmatch(str(r.get('row_sha256') or '')) or not isinstance(r.get('line'),int) or r['line']<1:
             raise ValueError('invalid provenance in qualified label plan')
         grouped[r['batch_path']].append(r)
     # Verify all batch bytes, identity and capture stamps before decoding any price.
     prepared=[]
     for rel,items in grouped.items():
-        raw=read_stable(safe_file(root,rel)); lines=raw.splitlines();file_sha=digest(raw)
+        raw=read_stable(safe_file(root,rel,city)); lines=raw.splitlines();file_sha=digest(raw)
         for r in items:
             if r['batch_sha256']!=file_sha or r['line']>len(lines):raise ValueError('batch changed after cohort receipt')
             line=lines[r['line']-1]
             if digest(line)!=r['row_sha256']:raise ValueError('record changed after cohort receipt')
             identity=selected_json(line,IDENTITY);ts=instant(identity.get('parsed_at'))
-            if identity.get('city')!='spb' or identity.get('source')!=r['source'] or identity.get('offer_id')!=r['offer_id'] or not ts or ts!=instant(r['captured_at']) or not start<=ts<end:
+            if identity.get('city')!=city or identity.get('source')!=r['source'] or identity.get('offer_id')!=r['offer_id'] or not ts or ts!=instant(r['captured_at']) or not start<=ts<end:
                 raise ValueError('label identity/time mismatch')
             prepared.append((r,line))
     values=[]
     for r,line in prepared:
         val=selected_json(line,{'price'}).get('price');price=numbers(val)
         if price is None or isinstance(val,bool) or price<=0:raise ValueError('nonpositive or malformed original captured asking price')
-        values.append({'city':'spb','source':r['source'],'offer_id':r['offer_id'],'actual_price':price})
+        values.append({'city':city,'source':r['source'],'offer_id':r['offer_id'],'actual_price':price})
     for value in values:emit(value)
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--mode',choices=('snapshot','labels'),required=True)
-    p.add_argument('--data-root',type=Path,required=True);p.add_argument('--geometry',type=Path);p.add_argument('--geometry-sha256');p.add_argument('--start');p.add_argument('--end-exclusive');p.add_argument('--as-of')
+    p.add_argument('--city',choices=tuple(CITY_SCOPES));p.add_argument('--data-root',type=Path,required=True);p.add_argument('--geometry',type=Path);p.add_argument('--geometry-sha256');p.add_argument('--start');p.add_argument('--end-exclusive');p.add_argument('--as-of')
     a=p.parse_args();now=datetime.now(timezone.utc)
     def emit(obj):print(json.dumps(obj,ensure_ascii=False,separators=(',',':'),allow_nan=False))
-    if a.mode=='labels':extract_labels(a.data_root,json.load(sys.stdin),now,emit)
+    if a.mode=='labels':
+        plan=json.load(sys.stdin)
+        if a.city and a.city!=plan.get('city'):p.error('label plan city mismatch')
+        extract_labels(a.data_root,plan,now,emit)
     else:
         import h3
         begin,end,as_of=map(instant,(a.start,a.end_exclusive,a.as_of))
         if not all((begin,end,as_of)) or as_of>now or not a.geometry or not SHA.fullmatch(str(a.geometry_sha256 or '')):p.error('explicit nonfuture snapshot cutoff and geometry SHA required')
-        snapshot(a.data_root,a.geometry,a.geometry_sha256,begin,end,as_of,h3.latlng_to_cell,emit)
+        snapshot(a.data_root,a.geometry,a.geometry_sha256,begin,end,as_of,h3.latlng_to_cell,emit,city=a.city or 'spb')
 
 if __name__=='__main__':main()
