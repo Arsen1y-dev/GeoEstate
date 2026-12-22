@@ -371,11 +371,81 @@ def _ops_facts(path, now):
     return {"observed_at": iso(at), "stale": now-at > timedelta(minutes=10), "services": services, "airflow": airflow, "tls": tls}
 
 
+def _traffic(events, now):
+    """Count recorded native pipeline events, not estimates of total supply.
+
+    Repeated run/city rows and repeated discovery timestamps count once.
+    Missing metrics remain unknown, and a bounded journal may cover only
+    part of the requested interval. Approved-file intake remains separate.
+    """
+    records = {city: {"links": {}, "details": {}, "checks": {}} for city in CITY_IDS}
+    for finished, event in events:
+        run = event.get("run")
+        run = run if isinstance(run, str) and run else (event.get("started_at"), finished)
+        pilot = event.get("kind") == "link_discovery"
+        for row in items(event.get("discovery") if pilot else event.get("collection")):
+            city = row.get("city")
+            if city not in CITY_IDS or (not pilot and row.get("source") != "yandex"):
+                continue
+            if not pilot:
+                records[city]["details"][run] = (finished, _details(row, finished)["accepted"])
+            discovery = row if pilot else row.get("link_discovery")
+            if not isinstance(discovery, dict) or status(discovery.get("status")) == "deferred_source":
+                continue
+            at = timestamp(discovery.get("attempted_at"))
+            if at is None or at > finished:
+                at = finished
+            records[city]["links"][at] = _links(discovery, finished)
+        for row in items(event.get("actuality")):
+            city = row.get("city")
+            if city in CITY_IDS and row.get("source") == "yandex":
+                records[city]["checks"][run] = (finished, _actuality(row, finished)["confirmed"])
+    result = {}
+    for city, record in records.items():
+        attempts = sorted(record["links"].items())
+        successful = [(at, row) for at, row in attempts if row["status"] == "ok" and row["new"] is not None]
+        last = attempts[-1][1] if attempts else None
+        reason = "no_telemetry"
+        if last:
+            if last["status"] != "ok" or last["new"] is None:
+                reason = "no_success"
+            elif last["new"] > 0:
+                reason = "new_links"
+            elif last["found"] == 0:
+                reason = "no_candidates"
+            elif last["found"] and last["duplicates"] == last["found"] and last["deferred"] == 0:
+                reason = "all_known"
+            else:
+                reason = "no_new_confirmed"
+        summary = {"last_attempt_at": iso(attempts[-1][0]) if attempts else None,
+                   "last_success_at": iso(successful[-1][0]) if successful else None,
+                   "reason": reason, "windows": {}}
+        for hours in (6, 24):
+            start = now - timedelta(hours=hours)
+            links = [row for at, row in attempts if start < at <= now]
+            def totals(values):
+                known = [value for value in values if value is not None]
+                return (sum(known) if known else None, len(values)-len(known))
+            new, missing_links = totals([row["new"] for row in links])
+            accepted, missing_details = totals([value for at, value in record["details"].values() if start < at <= now])
+            confirmed, missing_checks = totals([value for at, value in record["checks"].values() if start < at <= now])
+            summary["windows"][str(hours)] = {"journal_reaches_start": bool(events and events[0][0] <= start),
+                "attempts": len(links), "successful_polls": sum(row["status"] == "ok" and row["new"] is not None for row in links),
+                "new_links": new, "accepted_cards": accepted, "confirmed_rechecks": confirmed,
+                "missing_links": missing_links, "missing_cards": missing_details, "missing_rechecks": missing_checks}
+        result[city] = summary
+    return result
+
+
 def get_snapshot(inputs: Inputs, now=None):
     now = now or datetime.now(timezone.utc)
     access = timestamp(_text(inputs.access_marker))
     access = access if access is not None and access <= now else None
-    source, cities = _pipeline(_runs(inputs.journal, now), now, access)
+    events = _runs(inputs.journal, now)
+    source, cities = _pipeline(events, now, access)
+    traffic = _traffic(events, now)
+    for city in cities:
+        city["traffic"] = traffic[city["id"]]
     return {"schema": 1, "fixture": False, "generated_at": iso(now), "source": source, "cities": cities,
             "system": {"disk": _disk(inputs.disk), "memory": _memory(inputs),
                        "verified_backup": _verified(inputs.facts / "verified-backup.json", now),

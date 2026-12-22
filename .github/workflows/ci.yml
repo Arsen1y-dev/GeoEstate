@@ -68,6 +68,7 @@ jobs:
           tests.test_market_districts
           tests.test_market_map
           tests.test_operator_panel
+          tests.test_operator_traffic
           tests.test_price_history
           tests.test_radar_readonly
           tests.test_valuation_catalog
