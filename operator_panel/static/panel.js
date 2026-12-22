@@ -37,6 +37,17 @@ function step(n, title, value, meta, at) {
     node('strong',{className:'step-count'},value),
     lines.length ? node('p',{className:'step-meta'}, ...lines.flatMap((item,i)=>i?[' · ',item]:[item])) : null);
 }
+function trafficSummary(t){
+  if(!t?.windows)return null;
+  const reasons={no_telemetry:'Нет телеметрии опроса',no_success:'Последний опрос не подтверждён',new_links:'Новые ссылки найдены',no_candidates:'Нет подходящих ссылок',all_known:'Все подходящие ссылки уже известны',no_new_confirmed:'Новых подтверждённых ссылок нет'};
+  const metric=(v,missing)=>num(v)+(isNum(v)&&missing>0?'*':'');
+  return node('div',{},
+    node('p',{className:'city-foot'},'Последний успешный опрос: ',dateTag(t.last_success_at),' · ',reasons[t.reason]||'Нет данных'),
+    ...['6','24'].map(h=>{const w=t.windows[h];if(!w)return null;
+      return node('p',{className:'city-foot'},h+' ч · ссылки '+metric(w.new_links,w.missing_links)+' · карточки '+metric(w.accepted_cards,w.missing_cards)+' · перепроверки '+metric(w.confirmed_rechecks,w.missing_rechecks),
+        ' · опросы '+num(w.successful_polls)+'/'+num(w.attempts),w.journal_reaches_start?'':' · неполный журнал');}),
+    node('p',{className:'city-foot'},'По журналу, не уникальные ID перепроверок. * Есть пропущенные замеры; — нет измеренного значения.'));
+}
 function reportCity(city) {
   const {queue, pipeline:p} = city;
   const mood = CITY_STATES[city.mode] ? city.mode : 'unknown';
@@ -49,18 +60,18 @@ function reportCity(city) {
       'Замер: ', dateTag(queue.measured_at), queue.status==='stale'?' (устарел)':'',
       ' · Цикл: ', dateTag(city.last_cycle_at)));
   if (queue.status==='stale') bal.dataset.stale='true';
-  const links = step(1,'Новые ссылки',num(p.links.new), [
+  const links = step(1,'Новые ссылки · последний опрос',num(p.links.new), [
     STEP_STATES[p.links.status],
     isNum(p.links.duplicates) ? 'Дубли: '+num(p.links.duplicates) : null,
     isNum(p.links.rejected) && p.links.rejected > 0 ? 'Отклонено: '+num(p.links.rejected) : null
   ],p.links.at);
-  const details = step(2,'Принятые карточки',num(p.details.accepted), [
+  const details = step(2,'Карточки · последний цикл',num(p.details.accepted), [
     STEP_STATES[p.details.status],
     isNum(p.details.out_of_region) ? 'Вне региона: '+num(p.details.out_of_region) : null,
     isNum(p.details.closed_skipped) && p.details.closed_skipped > 0 ? 'Сняты: '+num(p.details.closed_skipped) : null,
     isNum(p.details.errors) && p.details.errors > 0 ? 'Ошибки: '+num(p.details.errors) : null
   ],p.details.at);
-  const checks = step(3,'Подтверждённая перепроверка',
+  const checks = step(3,'Перепроверка · последний цикл',
     isNum(p.actuality.confirmed) ? num(p.actuality.confirmed) + ' из ' + num(p.actuality.checked) : empty,
     [STEP_STATES[p.actuality.status],
       isNum(p.actuality.unknown) && p.actuality.unknown > 0 ? 'Неясно: '+num(p.actuality.unknown) : null,
@@ -69,6 +80,7 @@ function reportCity(city) {
   return node('article',{className:'city',id:'city-'+city.id},
     node('header',{className:'city-title'},node('h2',{},NAMES[city.id]),badge),bal,
     node('ol',{className:'steps'},links,details,checks),
+    trafficSummary(city.traffic),
     city.approved_feed ? node('p',{className:'city-foot'}, 'Отдельный файловый канал: ', STEP_STATES[city.approved_feed.status] || city.approved_feed.status,
       ' · Пакетов до импорта: '+num(city.approved_feed.pending_before)+' · Карточек из поставок: '+num(city.approved_feed.offers)+' · Принято: '+num(city.approved_feed.success)+' · Перепроверено: '+num(city.approved_feed.checked)+' · В заявке: '+num(city.approved_feed.due)+' · Маршрутизировано: '+num(city.approved_feed.routed)+' · ГАР: '+num(city.approved_feed.routed_gar)+' · Вне архива: '+num(city.approved_feed.outside_archive)+' · Новых событий: '+num(city.approved_feed.added_events)+' · Замер: ',dateTag(city.approved_feed.at),city.approved_feed.stale?' (устарел)':'') : null);
 }
